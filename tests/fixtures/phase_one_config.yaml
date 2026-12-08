@@ -1,0 +1,15 @@
+application: {name: knowledge-workspace, mode: single_user}
+parsing: {pdf_reader: docling, output_format: markdown, do_ocr: true, ocr_languages: [zh, en],
+  table_structure: true, table_mode: accurate, preserve_headings: true, preserve_page_numbers: true,
+  browser_fallback: true, max_file_size_mb: 50, url_timeout_seconds: 30, max_redirects: 5, crawl_subpages: false}
+ingestion: {hash_algorithm: sha256, duplicate_policy: skip, version_policy: explicit,
+  keep_previous_versions: true, workers: 1, retry_count: 2}
+chunking: {strategy: markdown_then_sentence, chunk_size: 256, chunk_overlap: 0}
+embedding: {model: Qwen/Qwen3-Embedding-0.6B, dimensions: 1024, batch_size: 16, normalize: true}
+qdrant: {dense_distance: cosine, sparse_model: Qdrant/bm25, enable_hybrid: true}
+retrieval: {default_mode: hybrid, default_top_k: 5, max_top_k: 30, dense_candidate_k: 10, sparse_candidate_k: 10,
+  fusion_mode: rrf, reranking: false, auto_expansion: false}
+context_expansion: {default_num_nodes: 1, max_num_nodes: 5}
+document_read: {max_chars_per_call: 12000}
+agent: {temperature: 0.1, max_tool_calls: 10, max_run_seconds: 120, evidence_token_budget: 16000}
+observability: {langfuse_enabled: true}

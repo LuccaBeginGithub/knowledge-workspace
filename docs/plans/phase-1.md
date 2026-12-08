@@ -14,8 +14,8 @@ Run commands from the project root. During implementation, tick a box only after
 
 ## 2. Load settings and start without credentials
 
-- [ ] Implement the sole application settings reader in `backend/config.py`. Test the complete parsed `config.yaml` against a fixture transcribed from requirement 2, including every key, value and type in all eleven sections. Check that `.env.example` contains exactly six blank entries for `OPENROUTER_API_KEY`, `MODEL_NAME`, `QDRANT_URL`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST`. Inspect backend and frontend call sites for any second settings reader.
-- [ ] Start FastAPI with temporary settings and storage. Exercise a blank key and a blank model independently. Assert that chat reports unavailable and makes zero provider requests in either case. Use the local Compose service when `QDRANT_URL` is blank. With `langfuse_enabled` true and blank Langfuse keys, assert successful startup, a readable tracing-disabled notice, and zero tracing requests. Keep the owner's `.env` intact throughout.
+- [x] Implement the sole application settings reader in `backend/config.py`. Test the complete parsed `config.yaml` against a fixture transcribed from requirement 2, including every key, value and type in all eleven sections. Check that `.env.example` contains exactly six blank entries for `OPENROUTER_API_KEY`, `MODEL_NAME`, `QDRANT_URL`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST`. Inspect backend and frontend call sites for any second settings reader.
+- [x] Start FastAPI with temporary settings and storage. Exercise a blank key and a blank model independently. Assert that chat reports unavailable and makes zero provider requests in either case. Use the local Compose service when `QDRANT_URL` is blank. With `langfuse_enabled` true and blank Langfuse keys, assert successful startup, a readable tracing-disabled notice, and zero tracing requests. Keep the owner's `.env` intact throughout.
 
 ## 3. Initialize SQLite and expose health
 

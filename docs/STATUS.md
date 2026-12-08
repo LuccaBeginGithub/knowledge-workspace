@@ -249,3 +249,17 @@ Decisions made: The tracked `.githooks/` directory makes the hook reproducible o
 Open issues: The default port bind needs a free 6333. The checked-in port remains 6333. uv reported the inherited Hugging Face extra warning, and pnpm skipped the optional Scarf install script.
 
 Needs owner: None for the other checks.
+
+## Phase 1, step 2, 2026-12-08
+
+State: done.
+
+Commands: `uv run --locked python -m unittest discover -s tests -p test_config.py` exited 0 with one test. `rg -n '\.env|config\.yaml|dotenv_values|safe_load' backend frontend/app frontend/components frontend/lib` found the sole reader in `backend/config.py`. The frontend mentions local settings in its interface.
+
+Result: All 11 YAML sections match the brief, including scalar and list types. The example contains six blank entries. Startup and agent fixtures exercised each missing chat setting independently with zero model calls.
+
+Decisions made: Blank Qdrant URL uses the configured local service address. The optional Langfuse extra resolved 5.3.0. Its constructor, observation and shutdown APIs were checked after `uv sync --locked --no-dev --extra observability` in an isolated environment. Blank tracing keys logged a notice without creating an SDK client.
+
+Open issues: A remote trace requires Langfuse credentials. The blank-key startup criterion passed.
+
+Needs owner: None.
