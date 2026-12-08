@@ -49,6 +49,13 @@ Run commands from the project root. Mark checks after observing the results, and
 - [x] Re-upload the same bytes and verify Skipped with no new points. Upload changed bytes under the same name and verify the prompt, then confirm v2 and check v1 archived and v2 active. Force failure while indexing v3 and query v2 directly in Qdrant. Exercise a bad URL, a challenge page and a private address and check all three Failed reasons.
 - [x] Restart Qdrant and the backend against the same volume and app database. Query Qdrant's sparse vector field directly using a known fixture fact and the selected query preprocessing, filtered to the active version. Require the expected chunk and ID. Record exact commands, collection and index config ID, counts per version, actual cache sizes and limitations in STATUS. Clean up the disposable test collections, run `uv run --locked python -m unittest discover -s tests`, record its exit status and count, and commit with the hook enabled.
 
+## Closure checks
+
+- [x] Confirm the owner-approved browser fallback deferral is reflected in configuration and documentation. Verify that a JavaScript-only fixture fails as an empty shell and the guarded-fetch SSRF tests still pass.
+- [x] Run the selected OCR model through Docling on an image-only PDF. Confirm Chinese and English on the same lines, document the model and recognition route, and record the percentage transcription error. Verify that the configured pair maps explicitly and that unsupported language combinations fail.
+- [x] Reopen a legacy BM25 index with the current preprocessing in an isolated database. Wait for the automatically queued rebuild to reach Ready, verify the active SQLite index and Qdrant alias agree, and query all three Phase 0 keywords against the new collection. Compare original and Markdown hashes and remove the test collections.
+- [x] Reconcile the acceptance matrix with all ten requirements and storage rules in the original brief. Record the approved deferral and diagnostic OCR failure separately, then run the targeted suite and full regression suite.
+
 ## Assumptions, conflicts and verification limits
 
 - **Approved sparse encoding.** The owner selected Phase 0 Han bigrams and dotted-firmware normalization for BM25 indexing and queries. Use the shared module, preserve text in all other paths, store the preprocessing policy and version in the index config, and rebuild when the policy changes. Keep the three Phase 0 keyword fixtures as regressions. Broad corpus quality and storage cost remain unmeasured.

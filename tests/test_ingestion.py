@@ -18,6 +18,7 @@ from backend.ingestion.fetch import fetch_url, resolve_public
 from backend.ingestion.indexes import Indexes
 from backend.ingestion.jobs import IngestionError
 from backend.ingestion.products import extract_product_metadata
+from backend.ingestion.readers import rapidocr_languages
 from backend.main import create_app
 from backend.storage.database import connect, initialize
 from backend.storage.files import atomic_write, contained, original_path
@@ -187,8 +188,34 @@ class IngestionTests(unittest.TestCase):
                 self.assertEqual((failed["state"], failed["attempts"]), ("Failed", attempt))
         self.assertEqual(self.client.post(f"/jobs/{failed['job_id']}/retry").status_code, 409)
 
+    def test_pdf_url_dispatch_and_javascript_only_page(self):
+        pdf_bytes = b"%PDF-1.7\nfixture"
+        with patch("backend.ingestion.pipeline.fetch_url", return_value=(
+            pdf_bytes, "https://example.com/download", "application/pdf",
+        )), patch("backend.ingestion.readers.docling_markdown", return_value=(
+            "# PDF fixture\n\nKnown content.", "", None,
+        )) as convert:
+            added = self.wait(self.client.post("/documents/url", json={"url": "https://example.com/download"}))
+        self.assertEqual(added["state"], "Ready", added)
+        self.assertEqual(convert.call_args.args[0].suffix, ".pdf")
+        self.assertEqual(self.client.get(f"/documents/{added['document_id']}/original").content, pdf_bytes)
+
+        html = b'<main id="app"></main><script>document.querySelector("main").textContent = "Only rendered";</script>'
+        with patch("backend.ingestion.pipeline.fetch_url",
+                   return_value=(html, "https://example.com/dynamic", "text/html")):
+            failed = self.wait(self.client.post("/documents/url", json={"url": "https://example.com/dynamic"}))
+        self.assertEqual(failed["state"], "Failed")
+        self.assertIn("empty shell", failed["error"])
+
 
 class IngestionHelperTests(unittest.TestCase):
+    def test_ocr_language_selection_is_explicit(self):
+        self.assertEqual(rapidocr_languages(("zh", "en")), ["ch"])
+        self.assertEqual(rapidocr_languages(("en", "zh")), ["ch"])
+        self.assertEqual(rapidocr_languages(("en",)), ["iso:en"])
+        with self.assertRaisesRegex(IngestionError, "one language"):
+            rapidocr_languages(("zh", "fr"))
+
     def test_schema_migration_and_contained_atomic_writes(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

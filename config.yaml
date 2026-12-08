@@ -1,7 +1,7 @@
 application: {name: knowledge-workspace, mode: single_user}
 parsing: {pdf_reader: docling, output_format: markdown, do_ocr: true, ocr_languages: [zh, en],
   table_structure: true, table_mode: accurate, preserve_headings: true, preserve_page_numbers: true,
-  browser_fallback: true, max_file_size_mb: 50, url_timeout_seconds: 30, max_redirects: 5, crawl_subpages: false}
+  browser_fallback: false, max_file_size_mb: 50, url_timeout_seconds: 30, max_redirects: 5, crawl_subpages: false}
 ingestion: {hash_algorithm: sha256, duplicate_policy: skip, version_policy: explicit,
   keep_previous_versions: true, workers: 1, retry_count: 2}
 chunking: {strategy: markdown_then_sentence, chunk_size: 256, chunk_overlap: 0}

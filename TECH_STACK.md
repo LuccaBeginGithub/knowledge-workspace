@@ -61,6 +61,12 @@ cd frontend && pnpm install --frozen-lockfile && pnpm dev
 
 `index_configs.sparse_preprocessing` records the policy used to build each collection. Sparse queries must select that stored policy for the target index. When the configured policy differs from the active index, startup queues a rebuild from stored Markdown. A new policy version needs an encoder implementation and regression fixtures. The rebuild uses a separate physical collection and publishes the `dji_production` alias after validation. A failed rebuild retains the current index.
 
+## Reader limits
+
+The guarded URL client fetches static HTTP(S) bytes with destination checks on every redirect. The reader extracts content from the saved response without executing JavaScript. Empty HTML shells and detected challenge pages fail with a readable reason. A page that exposes some text in its initial HTML may yield only that text. Browser fallback is deferred and `parsing.browser_fallback` is set to `false`.
+
+Docling 2.156.0 selects RapidOCR 3.10.1 with the PP-OCRv6 small recognizer on ONNX Runtime. `ocr_languages: [zh, en]` selects the `ch` route because it recognized Simplified Chinese and English together on the same line in an image-only PDF. Other multi-language lists fail explicitly. The scan also reproduced an extra digit in a percentage, so the result verifies script coverage and leaves transcription accuracy as a limitation. [RapidOCR model list](https://github.com/RapidAI/RapidOCRDocs/blob/main/docs/model_list.md)
+
 ## Downloads and cost
 
 Qwen3-Embedding-0.6B is about 1.2 GB. Docling layout and table models add a few hundred MB. State the expected size in `docs/STATUS.md` before a first download, and record actual cache sizes afterwards. Do not call paid APIs in loops.

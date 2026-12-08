@@ -1,6 +1,6 @@
 # Status
 
-Phase 0 verification is complete. All ten brief items passed their verification criteria with the settings and limitations below. Phase 1 is complete. All acceptance checks passed, including Qdrant readiness on its default loopback port. Phase 2 ingestion is implemented and verified.
+Phase 0 verification is complete. All ten brief items passed their verification criteria with the settings and limitations below. Phase 1 is complete. All acceptance checks passed, including Qdrant readiness on its default loopback port. Phase 2 is closed. All mandatory ingestion checks passed, with browser fallback deferred by the owner.
 
 ## Phase 0, step 1, 2026-12-08
 
@@ -369,7 +369,7 @@ Result: The Dock 2 snapshot contained 556,002 bytes and exposed `zh-CN`, 24 tabl
 
 Decisions made: Guarded HTTP(S) owns DNS, redirects, User-Agent, the 30-second deadline and the 50 MB limit. The web reader adapter consumes the saved snapshot through the verified extractor. Docling emits Markdown, preserves detected headings and lists, embeds available image references, and maps PDF OCR, table recognition and accurate table mode. Page numbers come from PDF page provenance. Subpage crawling is disabled.
 
-Open issues: Browser fallback has no guarded transport mapping, so empty and challenge pages return explicit failures. RapidOCR accepts one recognition language per pass and uses the first configured language, Chinese. The English OCR setting has no separate pass. The cross-page merge is limited to the verified PDF hash.
+Open issues at the initial acceptance run: Browser fallback had no guarded transport mapping and the OCR adapter selected the first configured language. See the December 9 closure for the approved deferral and verified mixed-script OCR route. The cross-page merge remains limited to the verified PDF hash.
 
 ## Phase 2, step 4, 2026-12-08
 
@@ -437,3 +437,43 @@ The disposable Qdrant collections and volume were removed. The project's Qdrant 
 Open issues: The reader mapping limits are recorded in step 3. No mandatory Phase 2 acceptance check is blocked.
 
 Needs owner: None.
+
+## Phase 2 closure, 2026-12-09
+
+State: done
+
+Commands: `uv run --locked python -m unittest discover -s tests -p 'test_ingestion.py'` exited 0 with 12 targeted tests. The full `uv run --locked python -m unittest discover -s tests` exited 0 with 32 tests. Neither dependency manifest nor lockfile changed.
+
+**OCR observation.** `HF_HUB_OFFLINE=1 PYTHONPATH=. uv run --locked python "$closure_dir/recognize.py" "$closure_dir"` verified the current Docling path against an image-only PDF. pypdf found an empty text layer. The installed route resolved to `ch`, RapidOCR 3.10.1 PP-OCRv6 small, on ONNX Runtime 1.32.0. All three mixed lines contained the expected Chinese and English words. Device status and firmware version lines matched exactly. The charging line rendered `72%` and came back as `7 72%`. The configured Chinese and English pair now explicitly selects that one mixed-script pass in either order. Other multi-language lists fail with a readable reason. The fixture establishes Simplified Chinese and English recognition, with broader language coverage and numeric accuracy outside this observation. [RapidOCR model list](https://github.com/RapidAI/RapidOCRDocs/blob/main/docs/model_list.md)
+
+**Browser deferral.** The owner approved deferring browser fallback. `parsing.browser_fallback` is false. URL ingestion extracts the text present in the saved HTTP response. JavaScript-only text is absent, so an empty shell fails and a page with visible initial content can yield a partial document. Challenge pages produce a readable failure. The guarded HTTP client and redirect destination checks remain in the request path. The JavaScript-only, extensionless PDF URL and SSRF regression tests passed.
+
+**Completed automatic rebuild.** `HF_HUB_OFFLINE=1 PYTHONPATH=. uv run --locked python -u "$closure_dir/rebuild.py"` exited 0 using real Qdrant and the pinned models. The legacy fixture collection used unprocessed BM25 and produced zero `充电` hits. Reopening the app detected the legacy policy. Startup job `a0abbefef5824edca9e554e663997155` reached Ready with six completed versions and six points. SQLite advanced from index config `87cdb61cec615807af7fbd35cafa2fbe` to `d40d1dbadf245e19bc91810e8b7ae5b5`, and the test alias resolved to the new physical collection. All 12 original and Markdown file hashes matched before and after. Direct sparse queries returned only `charge_zh.md`, `model_zh.md` and `firmware_zh.md` for the respective three fixture terms. Both test collections and the alias were removed and verified absent.
+
+### Phase 2 final acceptance matrix
+
+| Original brief or closure check | Status | Evidence |
+| --- | --- | --- |
+| Four content stores and canonical paths | PASS | SQLite, originals, the canonical Markdown files and Qdrant were exercised. The original bytes and parsed copy survived the rebuild with identical hashes. |
+| 1. Manual triggers and KB-scoped dedup | PASS | All seven cases covered. An identical upload added zero points. A changed same-name upload prompted for explicit version confirmation. |
+| 2. Version selection and safe activation | PASS | v2 activated and v1 archived. A forced v3 fault after upsert left v2 active and queryable. Version and collection IDs distinguish node IDs. |
+| 3. Durable jobs and retries | PASS | Upload returned a job ID before conversion. Polling, two retries and interrupted-job recovery passed. |
+| 4. Guarded URL fetch and PDF dispatch | PASS | Live HTML preserved the final URL and language. The extensionless PDF fixture took the PDF path. Redirect, address, timeout and size checks passed. Invalid, private and challenge inputs failed with reasons. |
+| 5. Parsing and provenance | PASS | PDF, DOCX, URL, Markdown, PPTX, XLSX and TXT paths exercised. Original saved before one Markdown export with static front matter, structure and available page provenance. |
+| Browser fallback and JavaScript rendering | DEFERRED | Owner approved the deferral. Static ingestion and SSRF protections are the supported path. |
+| Configured mixed Chinese and English OCR | PASS | Both scripts were recognized together in the image-only fixture. The pair has an explicit mapping and other multi-language lists fail. |
+| Exact percentage transcription, diagnostic | FAIL | One extra digit occurred. Exact transcription was outside the mandatory recognition and mapping checks. |
+| 6. Product registry and metadata | PASS | Version-scoped IDs, KB scope, priority, alias matching and disagreement confirmation verified. |
+| 7. Chunking and table handling | PASS | Pinned tokenizer and final links verified. Table-aware splitting retained headers and row labels. Bounds are recorded when known. |
+| 8. Dense and sparse embeddings | PASS | Normalized 1024-dimensional dense vectors with the pinned revision and all three approved BM25 keyword regressions verified. |
+| 9. Qdrant schema and completion | PASS | Dense and sparse vectors on each point, indexed payload fields, counts and version completion agreed. The stable production name is an alias over one physical collection per config. |
+| 10. Reads and deletion | PASS | Active and historical reads, scoped deletion and retry after partial failure verified. Experiment use has a warning checkpoint. |
+| Live PDF and persistence | PASS | Playwright upload and read passed. 35 v1 and 37 v2 points matched SQLite. The direct firmware query returned the expected v2 chunk after restart. |
+| Preprocessing-triggered rebuild | PASS | Startup rebuild completed and switched both pointers. All three keyword queries passed on the new collection and source hashes stayed identical. |
+| Full regression suite and evidence | PASS | 32 tests passed. Model cache sizes, counts, and index configuration IDs are recorded in the Phase 2 entries. |
+
+Evidence scripts and outputs are under `/tmp/knowledge-workspace-phase2-close.WTcm9I/`.
+
+Open issues: Browser fallback is deferred. OCR accuracy limits and source-specific table provenance are documented.
+
+Needs owner: None for Phase 2.

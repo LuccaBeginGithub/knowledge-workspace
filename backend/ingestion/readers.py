@@ -53,16 +53,26 @@ def web_markdown(raw, url):
     return WEB_READER.extract_snapshot(soup, url).strip(), title, lang
 
 
+def rapidocr_languages(languages):
+    if len(languages) == 2 and set(languages) == {"zh", "en"}:
+        # The verified Chinese route recognizes both scripts in one pass.
+        return ["ch"]
+    if len(languages) > 1:
+        raise IngestionError("PDF OCR accepts one language or the verified Chinese and English pair.")
+    codes = {"zh": "ch", "en": "iso:en"}
+    return [codes.get(language, language) for language in languages]
+
+
 @lru_cache(maxsize=2)
 def converter(do_ocr, table_structure, table_mode, languages):
     from docling.datamodel.base_models import InputFormat
     from docling.datamodel.pipeline_options import PdfPipelineOptions, RapidOcrOptions, TableFormerMode
     from docling.document_converter import DocumentConverter, PdfFormatOption
 
-    language_codes = {"zh": "ch", "en": "iso:en"}
+    ocr_options = RapidOcrOptions(lang=rapidocr_languages(languages)) if do_ocr else RapidOcrOptions()
     options = PdfPipelineOptions(
         do_ocr=do_ocr, do_table_structure=table_structure, generate_picture_images=True,
-        ocr_options=RapidOcrOptions(lang=[language_codes.get(lang, lang) for lang in languages[:1]]),
+        ocr_options=ocr_options,
     )
     options.table_structure_options.mode = TableFormerMode(table_mode)
     return DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
