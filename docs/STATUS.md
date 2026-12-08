@@ -1,6 +1,6 @@
 # Status
 
-Phase 0 has resumed. The dependency lock, installed spike environment, and pinned Qdrant server have been verified. Later phases are pending.
+Phase 0 is blocked at reader verification. The Python dependency lock and pinned Qdrant server are verified. Later phases are pending.
 
 ## Phase 0, step 1, 2026-12-08
 
@@ -45,14 +45,54 @@ Open issues: The Qwen revision still needs to be confirmed during model load. Po
 
 Needs owner: None for stack verification.
 
+## Phase 0, step 2, 2026-12-08
+
+State: blocked
+
+| Command | Result |
+| --- | --- |
+| Playwright MCP `browser_navigate` on the Matrice 4 Series URL | The tool was rejected because it requires approval and its approval policy is `never`. The installed Playwright package supplied the Chromium baseline with approved execution. |
+| `PLAYWRIGHT_BROWSERS_PATH=/private/tmp/knowledge-workspace-phase0-playwright UV_NO_CACHE=1 uv run --project spikes --locked --no-sync playwright install chromium --only-shell` | Exit 0. Playwright 1.65.3, Chromium Headless Shell 159.0.8154.6, 100.8 MiB download. |
+| `PLAYWRIGHT_BROWSERS_PATH=/private/tmp/knowledge-workspace-phase0-playwright UV_NO_CACHE=1 uv run --project spikes --locked --no-sync python -u spikes/verify_readers.py --web` | Exit 0. Two Chinese browser baselines and six reader results. All readers emitted zero Markdown table rows. |
+| `curl -fLsS --max-time 45 https://dl.djicdn.com/downloads/DJI_Matrice_4_Series/20250415/DJI_Matrice_4_Series_Known_Issue_List_CN.pdf -o /private/tmp/knowledge-workspace-phase0-known-issues.pdf` | Exit 0. SHA-256 `d7116074f1ec9373da7a27900ad91f39d04fc8d49e02685d3851bae4528d0a7d`. Rendered and inspected all four pages with `pypdfium2`. |
+| `HF_HUB_OFFLINE=1 UV_NO_CACHE=1 uv run --project spikes --locked --no-sync python -u spikes/verify_readers.py --pdf /private/tmp/knowledge-workspace-phase0-known-issues.pdf` | Exit 0 on the final run. Four Docling pages, five Markdown tables, six level-two headings, three page breaks. The first offline run had raised `LocalEntryNotFoundError` resolving the cached layout snapshot's `main` ref. An approved online run resolved the ref before the successful offline retry. |
+| `docker stop knowledge-workspace-phase0-qdrant` | Exit 0. Stopped the disposable server started with `--rm`. |
+
+**Web reader result.** Chromium used locale `zh-CN`. Both supplied URLs returned HTTP 200 and their Chinese desktop pages. The final pass produced identical visible label/value pairs with JavaScript enabled and disabled. An earlier Dock 2 pass had a raw text mismatch across modes with the same row counts. Both pages use list elements for the spec pairs and expose zero DOM tables. [Matrice 4 Series](https://enterprise.dji.com/cn/matrice-4-series/specs) · [Dock 2](https://enterprise.dji.com/cn/dock-2/specs)
+
+| Page | Spec groups | Spec rows including notes | Representative label and value |
+| --- | ---: | ---: | --- |
+| Matrice 4 Series | 16 | 167 | `飞行器` has 27 rows. `裸机重量（带普通桨叶）` starts with `1219 克*`. |
+| Dock 2 | 24 | 149 | `机场 - 通用` has 12 rows. `产品名` is `大疆机场 2`. |
+
+`SimpleWebPageReader(html_to_text=True, timeout=30, fail_on_error=True)` and `AsyncWebPageReader` with the same options matched all 167 and 149 ordered browser labels as level-four headings. `BeautifulSoupWebReader()` emitted plain text. Each `.load_data([url])` result contained the representative label and value, and each had zero Markdown table blocks under markdown-it-py's `table` rule. Chromium recovered the row structure from the DOM. A browser reader alone would see the same lists.
+
+**PDF result.** The visual layout has a recurring document title, an issues heading on pages 1 and 3, and two logical issue tables. The first has 12 data rows across pages 1–2, and the second has 11 across pages 3–4. With the default `DoclingReader` converter and `md_export_kwargs={"image_placeholder": "", "page_break_placeholder": "<!-- page break -->"}`, the output was as follows. [DJI Matrice 4 Series Known Issues PDF](https://dl.djicdn.com/downloads/DJI_Matrice_4_Series/20250415/DJI_Matrice_4_Series_Known_Issue_List_CN.pdf)
+
+| Original page | Markdown table rows including header | Markdown headings |
+| --- | --- | --- |
+| 1 | 7 release metadata, 9 issues | 2 × H2 |
+| 2 | 4 continued issues | 1 × H2 |
+| 3 | 8 issues. The release date and firmware identifier remain in the page text. | 2 × H2 |
+| 4 | 4 continued issues | 1 × H2 |
+
+Docling reported one page of provenance per table block. The first data row became the Markdown header on continuation pages 2 and 4. All four independently exported `document.export_to_markdown(page_no=N, image_placeholder="")` pages matched the corresponding segments of the full export. Prepending `<!-- page: N -->` to each page therefore gives verified page markers for this PDF. A Markdown comment inside a pipe table would end that table, so a merged table would need a separate way to preserve continuation-row page provenance. Before and after conversion, the measured Hub caches were 164 MiB for the layout snapshot and 139 MiB for the Docling model cache. The table cache briefly reached 203 MiB during model resolution and returned to 139 MiB. The Qwen cache remained 1.4 GiB and was not loaded.
+
+Open issues: The web readers emitted no Markdown tables. Docling split both two-page issue tables. Both acceptance criteria remain open. The later Phase 0 steps and final unittest command were deferred at this stop.
+
+Needs owner:
+
+- **Web.** Approve heading-based specs from `SimpleWebPageReader`, or approve a DJI-specific extractor using the existing `BeautifulSoupWebReader(website_extractor=...)` hook to convert the labeled lists into Markdown tables.
+- **PDF.** Approve page-local tables with page markers, or approve a Docling post-processing probe to merge continuation rows and verify a way to retain the original row page numbers.
+
 ## Phase 0 verification results
 
 | Brief item | Result |
 | --- | --- |
 | 1. Pins | Python lock and installation succeeded, and the pinned Qdrant server responded. Qwen model loading and the client check are pending. |
-| 2. Web reader | Pending. Owner supplied the Matrice 4 Series and Dock 2 Chinese spec URLs. |
-| 3. PDF to Markdown | Pending. Owner supplied the Matrice 4 Series Known Issues PDF URL. |
-| 4. Qdrant hybrid search | Pending. The locked spike environment and disposable Docker server are available. |
+| 2. Web reader | Blocked. Browser baseline has 167 Matrice 4 Series rows and 149 Dock 2 rows. All three readers emitted zero Markdown table rows. |
+| 3. PDF to Markdown | Blocked. All four page markers are reproducible. Both cross-page issue tables were exported as page-local fragments. |
+| 4. Qdrant hybrid search | Pending. The locked spike environment is available. The disposable server can be restarted with the recorded command. |
 | 5. Node relationships | Pending. The locked LlamaIndex environment is available. |
 | 6. Tokenizer | Pending. The candidate snapshot exists locally. The Qwen3 tokenizer and splitter have yet to be exercised together. |
 | 7. Embedding | Pending. The existing cache was measured. Model load, normalization and retrieval rank remain unverified. |
@@ -60,4 +100,4 @@ Needs owner: None for stack verification.
 | 9. CopilotKit, AG-UI and LlamaIndex | Pending. The local Node and pnpm versions were observed. The integration and endpoint still need a live check. |
 | 10. Markdown sections | Pending. The fixture probe still needs to run. |
 
-Needs owner: None at the current checkpoint.
+Needs owner: Decisions on the web and PDF table formats above.

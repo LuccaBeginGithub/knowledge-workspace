@@ -19,6 +19,8 @@ For each step, record the date, exact calls or commands, settings, exit status, 
 
 ## 2. Inspect the source conversions (brief items 2 and 3)
 
+Blocked on the table formats. Both source probes ran and the results are in [STATUS.md](../STATUS.md#phase-0-step-2-2026-12-08). Chromium was run via the locked Playwright package after the MCP call was rejected.
+
 - [ ] **Chinese DJI web reader.** Open each identified spec URL with Playwright MCP. Record the visible table labels, data-row counts and representative label/value pairs. Run the candidate LlamaIndex web readers against the same URLs, recording reader class, call and options. Compare the Markdown tables with the browser baseline, including row boundaries and cell values. Compare a browser-backed reader where the static fetch misses rendered content. Name the reader that preserves the tables and report whether it needs JavaScript.
 - [ ] **Known Issues PDF.** Inspect the original page count, tables and heading hierarchy. Run the pinned LlamaIndex Docling reader and record its Markdown export settings, page count, table rows and heading levels. Compare the exported order and available page provenance with the original at page transitions. Check whether a table spanning two pages remains one table. Report where `<!-- page: N -->` can reliably be inserted and which boundaries remain unknown.
 
