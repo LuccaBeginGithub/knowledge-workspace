@@ -293,3 +293,19 @@ Decisions made: The FastAPI route translates FunctionAgent events using the AG-U
 Open issues: The pinned upstream inspection code emits Pydantic deprecation warnings. They do not affect the test results.
 
 Needs owner: None.
+
+## Phase 1, step 5, 2026-12-08
+
+State: done.
+
+Commands: `pnpm --dir frontend install --frozen-lockfile`, `pnpm --dir frontend lint`, `pnpm --dir frontend exec tsc --noEmit` and `NEXT_TELEMETRY_DISABLED=1 pnpm --dir frontend build` all exited 0. `pnpm --dir frontend dev` served the workspace. Playwright MCP exercised navigation, mock streams and one live browser run.
+
+Result: Sources and Viewer show empty states. Retrieval Lab and Settings routes load. Copilot disables its composer for blank chat settings. A backend outage showed a retry control, and retry restored the composer after restart. The three panels stacked at 390 px without horizontal overflow.
+
+The mocked OpenRouter run used `PYTHONPATH=.:tests:/tmp uv run --project spikes --locked --no-sync uvicorn knowledge_workspace_phase1_browser:app` to delay fixture chunks. Playwright observed the loading indicator, `double(21)`, result 42, partial text, then `The result is 42.` and completion. With `PHASE1_BROWSER_MODE=429`, the pane showed status 429 and request ID `fixture-rate-limit` and re-enabled the composer. The independent live run through `uv run --project spikes --locked --no-sync uvicorn backend.main:app --reload` displayed `double(21)`, result 42 and `The result is 42.` while the run was active. The root pinned environment also started the backend and passed the same deterministic stream tests.
+
+Decisions made: The Next.js runtime proxies AG-UI to FastAPI and fetches only the presence flag for chat availability. The initial development client showed CopilotKit's inspector. The final scripts opt out of CopilotKit usage telemetry, and the pane hides that inspector. [CopilotKit telemetry options](https://docs.copilotkit.ai/telemetry)
+
+Open issues: CopilotKit reports that its thread-listing and clearing endpoints require an identity. This workspace uses only its defined run and discovery routes.
+
+Needs owner: None.
