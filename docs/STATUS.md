@@ -279,3 +279,17 @@ Decisions made: Used plain SQLite with an idempotent transactional schema and de
 Open issues: None.
 
 Needs owner: None.
+
+## Phase 1, step 4, 2026-12-08
+
+State: done.
+
+Commands: `uv run --locked python -W ignore::DeprecationWarning -m unittest discover -s tests -p test_agent.py` exited 0 with six tests.
+
+Result: The real LlamaIndex FunctionAgent used the pinned OpenRouter adapter and one tool at temperature 0.1. A mock transport produced HTTP 200 SSE with run start, tool start/arguments/end, a correlated `TOOL_CALL_RESULT`, two text deltas and run finish. The tool ran once with input 21 and result 42. Early and late 429s, timeout, empty answer and disabled chat each produced a safe terminal error. The late fixture returned the rate limit after the tool result had streamed. Captured output omitted the synthetic key, authorization header and raw provider body.
+
+Decisions made: The FastAPI route translates FunctionAgent events using the AG-UI SDK and LlamaIndex's message conversion. This stream boundary supplies sanitized errors and preserves the verified CopilotKit client contract. The default workflow router emits raw exception text. Using the SDK's native result event preserved the tool response in the Copilot client.
+
+Open issues: The pinned upstream inspection code emits Pydantic deprecation warnings. They do not affect the test results.
+
+Needs owner: None.

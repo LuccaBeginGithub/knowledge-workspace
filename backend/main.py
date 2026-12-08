@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI
 
+from backend.api.agent import router as agent_router
 from backend.api.health import router as health_router
 from backend.config import Settings, load_settings
 from backend.storage.database import initialize
@@ -54,6 +55,7 @@ def create_app(
 
     app = FastAPI(lifespan=lifespan)
     app.include_router(health_router)
+    app.include_router(agent_router)
     return app
 
 
