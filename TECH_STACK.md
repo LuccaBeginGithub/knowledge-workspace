@@ -1,0 +1,56 @@
+# Tech stack
+
+Use LlamaIndex components and integrations wherever they exist. Do not write a general RAG algorithm, agent loop, vector store wrapper or fusion algorithm.
+
+| Module | Choice |
+| --- | --- |
+| Frontend | Next.js, React, TypeScript, Tailwind CSS, shadcn/ui, pnpm |
+| Copilot UI and protocol | CopilotKit, AG-UI |
+| Backend | FastAPI, Python (uv) |
+| RAG and agent | LlamaIndex, `FunctionAgent` |
+| LLM | OpenRouter through `llama_index.llms.openrouter`; `OPENROUTER_API_KEY` and `MODEL_NAME` from `.env` |
+| Parsing | LlamaIndex readers with the Docling integration; web reader chosen in Phase 0; browser reader optional |
+| Markdown structure | `markdown-it-py` |
+| Chunking | `MarkdownNodeParser`, then `SentenceSplitter` with the Qwen3 tokenizer |
+| Dense embedding | `Qwen/Qwen3-Embedding-0.6B` via `HuggingFaceEmbedding`, 1024 dims, normalized |
+| Sparse encoding | Qdrant BM25 through `QdrantVectorStore(enable_hybrid=True)` (verify in Phase 0) |
+| Vector database | Qdrant server in Docker Compose |
+| Application database | SQLite |
+| Files | Local filesystem under `data/` |
+| Observability | Langfuse (optional) |
+| Tests | `unittest`; Playwright MCP for browser checks |
+
+## Pins
+
+Candidate pins carried over from the pilot. Phase 0 confirms each resolves, then replaces this table with the resolved versions. If a pin does not resolve, stop and report.
+
+| Item | Candidate | Resolved |
+| --- | --- | --- |
+| CPython | 3.12.16 | 3.12.16 |
+| uv | 0.13.8 | 0.13.8 |
+| Qdrant image | `qdrant/qdrant:v1.20.3` | `qdrant/qdrant:v1.20.3` |
+| Docling | `docling==2.156.0` | `docling==2.156.0` |
+| Embedding model revision | `f57bff507cba2367b3afbfbc9847736d3f2479cb` | |
+| LlamaIndex packages | | core 0.14.26, readers-docling 0.6.0, readers-web 0.8.0, vector-stores-qdrant 0.11.0, embeddings-huggingface 0.9.0, llms-openrouter 0.7.0 |
+| Retrieval and Markdown dependencies | | qdrant-client 1.20.0, FastEmbed 0.9.1, markdown-it-py 4.3.0, sentence-transformers 6.3.0 |
+| Node and pnpm | | |
+
+## Commands
+
+Create these in Phase 1 and keep them working. Fix this list if a command turns out wrong.
+
+```bash
+uv sync --locked
+docker compose up -d qdrant
+uv run --locked uvicorn backend.main:app --reload
+uv run --locked python -m unittest discover -s tests
+cd frontend && pnpm install --frozen-lockfile && pnpm dev
+```
+
+## Configuration
+
+`config.yaml` holds application parameters. `.env` holds secrets (`OPENROUTER_API_KEY`, `MODEL_NAME`, `QDRANT_URL`, `LANGFUSE_*`). `.env.example` keeps them blank. Only `backend/config.py` reads either file. Both `.env` and `data/` stay out of version control.
+
+## Downloads and cost
+
+Qwen3-Embedding-0.6B is about 1.2 GB. Docling layout and table models add a few hundred MB. State the expected size in `docs/STATUS.md` before a first download, and record actual cache sizes afterwards. Do not call paid APIs in loops.

@@ -1,0 +1,17 @@
+[project]
+name = "knowledge-base-phase-zero"
+version = "0.0.0"
+requires-python = "==3.12.16"
+dependencies = [
+    "docling==2.156.0",
+    "fastembed",
+    "llama-index-core",
+    "llama-index-embeddings-huggingface",
+    "llama-index-llms-openrouter",
+    "llama-index-readers-docling",
+    "llama-index-readers-web",
+    "llama-index-vector-stores-qdrant",
+    "markdown-it-py",
+    "qdrant-client",
+    "sentence-transformers",
+]
