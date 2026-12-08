@@ -37,8 +37,8 @@ Run commands from the project root. During implementation, tick a box only after
 
 ## 6. Close acceptance
 
-- [ ] Repeat both locked installs, the frontend build and `git hook run pre-commit`. Verify that the hook now runs **both** unittest and frontend lint and exits zero. Run the final `uv run --locked python -m unittest discover -s tests` from the root and record the actual count and exit status. Check the staged paths for secrets, generated data and unrelated files.
-- [ ] In STATUS, map all seven brief requirements and their acceptance checks to the observed results, including Compose readiness, blank-settings health, schema readback, browser streaming and sanitized failures. Record any unavailable live check and its cause before committing the step.
+- [x] Repeat both locked installs, the frontend build and `git hook run pre-commit`. Verify that the hook now runs **both** unittest and frontend lint and exits zero. Run the final `uv run --locked python -m unittest discover -s tests` from the root and record the actual count and exit status. Check the staged paths for secrets, generated data and unrelated files.
+- [x] In STATUS, map all seven brief requirements and their acceptance checks to the observed results, including Compose readiness, blank-settings health, schema readback, browser streaming and sanitized failures. Record any unavailable live check and its cause before committing the step.
 
 ## Assumptions, conflicts and verification limits
 

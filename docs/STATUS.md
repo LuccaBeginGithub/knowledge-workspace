@@ -1,6 +1,6 @@
 # Status
 
-Phase 0 verification is complete. All ten brief items passed their verification criteria with the settings and limitations below. Phase 1 implementation is in progress.
+Phase 0 verification is complete. All ten brief items passed their verification criteria with the settings and limitations below. Phase 1 implementation is committed. The default Qdrant port bind is blocked in this checkout.
 
 ## Phase 0, step 1, 2026-12-08
 
@@ -228,7 +228,7 @@ Needs owner: None. Phase 1 has not started.
 
 ## Phase 1, step 1, 2026-12-08
 
-State: blocked at the default Compose port.
+State: blocked
 
 Commands:
 
@@ -252,7 +252,7 @@ Needs owner: None for the other checks.
 
 ## Phase 1, step 2, 2026-12-08
 
-State: done.
+State: done
 
 Commands: `uv run --locked python -m unittest discover -s tests -p test_config.py` exited 0 with one test. `rg -n '\.env|config\.yaml|dotenv_values|safe_load' backend frontend/app frontend/components frontend/lib` found the sole reader in `backend/config.py`. The frontend mentions local settings in its interface.
 
@@ -266,7 +266,7 @@ Needs owner: None.
 
 ## Phase 1, step 3, 2026-12-08
 
-State: done.
+State: done
 
 Commands: `uv run --locked python -m unittest discover -s tests -p test_foundation.py` exited 0 with five tests. `uv run --locked uvicorn backend.main:app --reload` started the application. `curl -i http://127.0.0.1:8000/health` returned 200 with SQLite and Qdrant `ok` and `chat_configured: true`.
 
@@ -282,7 +282,7 @@ Needs owner: None.
 
 ## Phase 1, step 4, 2026-12-08
 
-State: done.
+State: done
 
 Commands: `uv run --locked python -W ignore::DeprecationWarning -m unittest discover -s tests -p test_agent.py` exited 0 with six tests.
 
@@ -296,7 +296,7 @@ Needs owner: None.
 
 ## Phase 1, step 5, 2026-12-08
 
-State: done.
+State: done
 
 Commands: `pnpm --dir frontend install --frozen-lockfile`, `pnpm --dir frontend lint`, `pnpm --dir frontend exec tsc --noEmit` and `NEXT_TELEMETRY_DISABLED=1 pnpm --dir frontend build` all exited 0. `pnpm --dir frontend dev` served the workspace. Playwright MCP exercised navigation, mock streams and one live browser run.
 
@@ -309,3 +309,28 @@ Decisions made: The Next.js runtime proxies AG-UI to FastAPI and fetches only th
 Open issues: CopilotKit reports that its thread-listing and clearing endpoints require an identity. This workspace uses only its defined run and discovery routes.
 
 Needs owner: None.
+
+## Phase 1, step 6, 2026-12-08
+
+State: done
+
+Commands: `uv sync --locked`, `pnpm --dir frontend install --frozen-lockfile`, `NEXT_TELEMETRY_DISABLED=1 pnpm --dir frontend build` and `git hook run pre-commit` all exited 0. The hook ran both unittest and ESLint. The final `uv run --locked python -m unittest discover -s tests` exited 0 with 18 tests. `git diff 9f9dc10 --check` passed. The changed paths contain neither credentials nor generated application data.
+
+Result: Phase 1 application code and verification are committed. Browser evidence and the local fixture launcher were archived under `/tmp/knowledge-workspace-phase1-evidence.JvAe7v/`. The Phase 1 verification servers were stopped. The Qdrant named volume was retained.
+
+| Brief requirement | Status | Observed result |
+| --- | --- | --- |
+| 1. Environment | PASS | Locked installs, toolchain pins, ignored local files, pinned Compose configuration and the unittest plus lint hook passed. |
+| 2. Configuration | PASS | All values and types matched. Either blank chat setting disables generation and startup succeeds. |
+| 3. SQLite schema | PASS | All 11 tables, the raw-hash index, default KB and KB/product/document readback passed. |
+| 4. Health | PASS | HTTP 200 with both stores ready and chat settings present or blank. Unreachable Qdrant reported separately. |
+| 5. Frontend | PASS | Lint, strict TypeScript, production build, browser navigation and workspace states passed. |
+| 6. Agent endpoint | PASS | Mock and live Playwright runs showed streamed text, the placeholder call and result 42. Safe 429, timeout and empty-answer events passed. |
+| 7. Optional Langfuse | PASS | Blank keys left the app available and logged a notice. The optional SDK installed and its APIs were checked locally. |
+| Compose readiness | PASS | This project's pinned container returned 200 on the temporary loopback port 16333. |
+| Compose startup at the default port | BLOCKED | Another project's Qdrant service occupies 127.0.0.1:6333. |
+| Final unittest suite and hook | PASS | Exit 0, 18 tests. The hook also ran frontend lint successfully. |
+
+Open issues: The remaining default-port check requires an available 6333. The verified Compose override used the same image, volume and container port.
+
+Needs owner: None for implementation.
