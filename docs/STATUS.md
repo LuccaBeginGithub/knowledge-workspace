@@ -263,3 +263,19 @@ Decisions made: Blank Qdrant URL uses the configured local service address. The 
 Open issues: A remote trace requires Langfuse credentials. The blank-key startup criterion passed.
 
 Needs owner: None.
+
+## Phase 1, step 3, 2026-12-08
+
+State: done.
+
+Commands: `uv run --locked python -m unittest discover -s tests -p test_foundation.py` exited 0 with five tests. `uv run --locked uvicorn backend.main:app --reload` started the application. `curl -i http://127.0.0.1:8000/health` returned 200 with SQLite and Qdrant `ok` and `chat_configured: true`.
+
+Result: All 11 tables, all fields, enabled foreign keys, specified enums and the raw-hash index were verified. Reopening preserved one default KB and the inserted KB, product, document, version and product association. A version label of `v1` coexisted with a firmware string in the document title. Unreachable Qdrant produced a sanitized 503.
+
+The isolated blank-settings check ran `PHASE1_BROWSER_MODE=blank PYTHONPATH=.:tests:/tmp uv run --locked uvicorn knowledge_workspace_phase1_browser:app --port 8001` against this project's Qdrant on its temporary port. `curl -i http://127.0.0.1:8001/health` returned 200 with both stores `ok` and `chat_configured: false`. The configured run's Qdrant was the existing local 1.20.3 service on port 6333.
+
+Decisions made: Used plain SQLite with an idempotent transactional schema and default KB seed. Health keeps chat availability independent of store readiness.
+
+Open issues: None.
+
+Needs owner: None.
