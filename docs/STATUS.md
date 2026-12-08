@@ -1,6 +1,6 @@
 # Status
 
-Phase 0 verification is complete. All ten brief items passed their verification criteria with the settings and limitations below. Phase 1 implementation is committed. The default Qdrant port bind is blocked in this checkout.
+Phase 0 verification is complete. All ten brief items passed their verification criteria with the settings and limitations below. Phase 1 is complete. All acceptance checks passed, including Qdrant readiness on its default loopback port.
 
 ## Phase 0, step 1, 2026-12-08
 
@@ -228,7 +228,7 @@ Needs owner: None. Phase 1 has not started.
 
 ## Phase 1, step 1, 2026-12-08
 
-State: blocked
+State: done
 
 Commands:
 
@@ -246,7 +246,9 @@ Commands:
 
 Decisions made: The tracked `.githooks/` directory makes the hook reproducible on clone. README records activation and local startup. The root environment includes Phase 0 fixture dependencies in its dev group. The Compose override kept the other project's container available.
 
-Open issues: The default port bind needs a free 6333. The checked-in port remains 6333. uv reported the inherited Hugging Face extra warning, and pnpm skipped the optional Scarf install script.
+Default-port rerun: After the owner freed port 6333, `docker compose up -d qdrant` exited 0 with the checked-in Compose file. `docker compose port qdrant 6333` reported `127.0.0.1:6333`. `curl --retry 5 --retry-connrefused --retry-delay 1 -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:6333/readyz` exited 0 with HTTP 200. The server reported Qdrant 1.20.3, and Docker inspection confirmed the named volume mounted at `/qdrant/storage`.
+
+Open issues: uv reported the inherited Hugging Face extra warning, and pnpm skipped the optional Scarf install script.
 
 Needs owner: None for the other checks.
 
@@ -316,7 +318,7 @@ State: done
 
 Commands: `uv sync --locked`, `pnpm --dir frontend install --frozen-lockfile`, `NEXT_TELEMETRY_DISABLED=1 pnpm --dir frontend build` and `git hook run pre-commit` all exited 0. The hook ran both unittest and ESLint. The final `uv run --locked python -m unittest discover -s tests` exited 0 with 18 tests. `git diff 9f9dc10 --check` passed. The changed paths contain neither credentials nor generated application data.
 
-Result: Phase 1 application code and verification are committed. Browser evidence and the local fixture launcher were archived under `/tmp/knowledge-workspace-phase1-evidence.JvAe7v/`. The Phase 1 verification servers were stopped. The Qdrant named volume was retained.
+Result: Phase 1 application code and verification are committed. Browser evidence and the local fixture launcher were archived under `/tmp/knowledge-workspace-phase1-evidence.JvAe7v/`. The temporary verification servers were stopped. The default Compose service is now running on port 6333 with the retained named volume.
 
 | Brief requirement | Status | Observed result |
 | --- | --- | --- |
@@ -327,10 +329,10 @@ Result: Phase 1 application code and verification are committed. Browser evidenc
 | 5. Frontend | PASS | Lint, strict TypeScript, production build, browser navigation and workspace states passed. |
 | 6. Agent endpoint | PASS | Mock and live Playwright runs showed streamed text, the placeholder call and result 42. Safe 429, timeout and empty-answer events passed. |
 | 7. Optional Langfuse | PASS | Blank keys left the app available and logged a notice. The optional SDK installed and its APIs were checked locally. |
-| Compose readiness | PASS | This project's pinned container returned 200 on the temporary loopback port 16333. |
-| Compose startup at the default port | BLOCKED | Another project's Qdrant service occupies 127.0.0.1:6333. |
+| Compose readiness | PASS | This project's pinned container returned 200 on `127.0.0.1:6333/readyz`. |
+| Compose startup at the default port | PASS | `docker compose up -d qdrant` exited 0 and published `127.0.0.1:6333`. |
 | Final unittest suite and hook | PASS | Exit 0, 18 tests. The hook also ran frontend lint successfully. |
 
-Open issues: The remaining default-port check requires an available 6333. The verified Compose override used the same image, volume and container port.
+Open issues: None for Phase 1 acceptance.
 
 Needs owner: None for implementation.
