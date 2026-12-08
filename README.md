@@ -21,3 +21,7 @@ service on loopback. Optional Langfuse tracing uses
 
 Run `uv run --locked python -m unittest discover -s tests` for the offline
 test suite and `pnpm --dir frontend build` for a production frontend build.
+
+Use [the local API docs](http://127.0.0.1:8000/docs) to upload a file or submit a URL,
+then look up the returned job ID. Upload a changed file through the document's
+versions route with an explicit version and confirmation.

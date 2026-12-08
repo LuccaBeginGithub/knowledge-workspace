@@ -1,6 +1,6 @@
 # Status
 
-Phase 0 verification is complete. All ten brief items passed their verification criteria with the settings and limitations below. Phase 1 is complete. All acceptance checks passed, including Qdrant readiness on its default loopback port.
+Phase 0 verification is complete. All ten brief items passed their verification criteria with the settings and limitations below. Phase 1 is complete. All acceptance checks passed, including Qdrant readiness on its default loopback port. Phase 2 ingestion is implemented and verified.
 
 ## Phase 0, step 1, 2026-12-08
 
@@ -336,3 +336,104 @@ Result: Phase 1 application code and verification are committed. Browser evidenc
 Open issues: None for Phase 1 acceptance.
 
 Needs owner: None for implementation.
+
+## Phase 2, step 1, 2026-12-08
+
+State: done
+
+Commands: `uv lock --check` and `uv sync --locked` exited 0 with 262 resolved and 229 installed packages. FastAPI started on a disposable database with `HF_HUB_OFFLINE=1 PYTHONPATH=. uv run --locked uvicorn phase2_browser:app --app-dir "$phase_dir" --host 127.0.0.1 --port 8002`.
+
+Result: A populated Phase 1 database migrated twice while retaining its active version and passing `PRAGMA foreign_key_check`. File tests covered server-owned paths, bounded writes, SHA-256 and atomic replacement. The worker persisted jobs, recovered an interrupted job with the same ID, and enforced two retries. Uploads returned HTTP 202 and a job ID before conversion completed.
+
+Decisions made: Used the existing SQLite tables with a schema migration. Temporary upload bytes stay under the original-file directory and are removed after the canonical original is recorded. The root project now carries the pinned ingestion readers and multipart support.
+
+Open issues: The inherited Hugging Face extra warning remains.
+
+## Phase 2, step 2, 2026-12-08
+
+State: done
+
+Commands: `HF_HUB_OFFLINE=1 PYTHONPATH=. uv run --locked python -u "$phase_dir/acceptance.py" "$phase_dir" run` exited 0. The offline unittest suite covered all seven dedup cases and KB scoping.
+
+Result: The identical PDF re-upload returned Skipped with `same_name_and_hash` and zero new points. Changed bytes under the same name returned Skipped with a possible-new-version prompt. The confirmed upload made v2 active and archived v1. Reindex took its input from stored Markdown.
+
+Open issues: None.
+
+## Phase 2, step 3, 2026-12-08
+
+State: done
+
+Commands: The acceptance script exercised PDF, DOCX, PPTX, XLSX, TXT and Markdown jobs. The guarded fetch and `POST /documents/url` also ingested the verified Dock 2 page. The final unit suite exercised HTTP redirect, address, size and timeout fixtures.
+
+Result: The Dock 2 snapshot contained 556,002 bytes and exposed `zh-CN`, 24 tables and 149 data rows. Its URL job reached Ready with 52 chunks. The invalid scheme and private address failed with readable reasons. A mocked challenge page failed with its own reason and exhausted exactly two permitted retries. The approved PDF postprocessor preserved cross-page rows and their page provenance for the verified original. The Playwright parsed read returned 200 and included the page 4 marker.
+
+Decisions made: Guarded HTTP(S) owns DNS, redirects, User-Agent, the 30-second deadline and the 50 MB limit. The web reader adapter consumes the saved snapshot through the verified extractor. Docling emits Markdown, preserves detected headings and lists, embeds available image references, and maps PDF OCR, table recognition and accurate table mode. Page numbers come from PDF page provenance. Subpage crawling is disabled.
+
+Open issues: Browser fallback has no guarded transport mapping, so empty and challenge pages return explicit failures. RapidOCR accepts one recognition language per pass and uses the first configured language, Chinese. The English OCR setting has no separate pass. The cross-page merge is limited to the verified PDF hash.
+
+## Phase 2, step 4, 2026-12-08
+
+State: done
+
+Commands: `uv run --locked python -m unittest discover -s tests` exercised the product endpoints and matcher with temporary SQLite stores.
+
+Result: Product registry edits are KB-scoped. Parent cycles and foreign IDs are rejected. Matching follows selection, URL path, filename and Markdown H1, with longest aliases and explicit confirmation on disagreement. Product IDs and provenance are stored per version.
+
+Open issues: None.
+
+## Phase 2, step 5, 2026-12-08
+
+State: done
+
+Commands: The final suite compared native and table-aware splitting. The live PDF ingestion used the pinned Qwen tokenizer and validated each saved node.
+
+Result: Native splitting separated long table values from their headers on the fixture. Table-aware splitting preserved headers on complete-row groups and labels on oversized row fragments. New node IDs differed across versions and index configs. Final previous/next links, heading paths and bounds were checked in reading order. Unknown source offsets and pages are stored as null.
+
+Open issues: The source-specific PDF merge relies on the verified input hash. A binary-different version uses the available page-local provenance.
+
+## Phase 2, step 6, 2026-12-08
+
+State: done
+
+Commands: `HF_HUB_OFFLINE=1 uv run --locked python -u -m spikes.verify_retrieval --url http://127.0.0.1:16334 --device cpu` exited 0. The acceptance script verified Qdrant vector dimensions, HNSW, sparse IDF, payload indexes, point counts and persisted policy.
+
+Result: The owner-approved shared preprocessor returned the exact expected fixtures for `充电`, `M4T` and `V13.01.00.10`. Only the sparse encoder receives normalized strings. The versioned policy was persisted in `index_configs.sparse_preprocessing`. A policy mismatch queued and completed a separate rebuild in the regression test with unchanged source text. The live config ID was `c2575e0d830057b2b209b0923c0a5ecd`. Both dense and sparse vectors were present on each of 35 v1 and 37 v2 PDF points.
+
+Decisions made: Use the stable `dji_production` Qdrant alias over one physical collection per index config. Reindex validates the candidate before changing the production pointer. Qwen uses CPU float32 with 1024 normalized dimensions and batch size 16.
+
+Open issues: Default LlamaIndex hybrid fusion remains relative-score fusion. Phase 2 acceptance queried sparse vectors directly.
+
+## Phase 2, step 7, 2026-12-08
+
+State: done
+
+Commands: The final suite exercised scoped document lists and reads, historical chunk reads, deletion with an injected Qdrant failure, and successful cleanup on retry.
+
+Result: The read endpoints selected the active version by default and accepted explicit historical version IDs within the same KB. Deletion removed fixture rows, both files and Qdrant points. Partial failure was recorded in its job and completed on retry. The experiment-index reference check can require confirmation before deletion.
+
+Open issues: None.
+
+## Phase 2, step 8, 2026-12-08
+
+State: done
+
+Commands: Playwright MCP submitted the PDF via `/docs`, polled `GET /jobs/:id`, and read the completed Markdown. `HF_HUB_OFFLINE=1 PYTHONPATH=. uv run --locked python -u "$phase_dir/forced_failure.py" "$phase_dir"` injected a failure after the v3 Qdrant write. `docker compose -p knowledge-workspace-phase2-test -f docker-compose.yaml -f "$phase_dir/compose.yaml" restart qdrant` and a backend restart retained v2. The direct sparse query in `acceptance.py "$phase_dir" restart` found `V13.01.00.10` in chunk `70e40d65-0ecd-57f3-9f46-228ad98b03af`.
+
+Results:
+
+| Acceptance check | Status | Observation |
+| --- | --- | --- |
+| Deterministic unittest suite | PASS | `uv run --locked python -m unittest discover -s tests` exited 0 with 30 tests. The hook also passed frontend lint. |
+| PDF reaches Ready with both files and indexed metadata | PASS | SQLite and Qdrant agreed on 35 v1 points and 37 v2 points, with document ID, version ID and heading path on every point. |
+| Duplicate and confirmed version | PASS | Identical bytes added zero points. Changed bytes prompted for confirmation. v2 became active and v1 archived. |
+| Forced v3 indexing failure | PASS | The job failed after writing candidate points. v2 remained active and queryable. |
+| Invalid URL, private address and challenge page | PASS | Three readable Failed outcomes. |
+| Sparse persistence after restart | PASS | The exact firmware term returned the expected v2 chunk using the policy stored with its index. |
+
+Qwen weights were 1,191,586,416 bytes. Before and after the load, caches measured 1.4 GiB for Qwen, 164 MiB for Docling layout, 139 MiB for Docling tables and 92 KiB for FastEmbed. No new model weights were downloaded. The first offline embedding load used the wrong cache path. Selecting the existing Hugging Face Hub cache resolved it.
+
+The disposable Qdrant collections and volume were removed. The project's Qdrant on port 6333 still returned HTTP 200. Test scripts and browser evidence are under `/tmp/knowledge-workspace-phase2.ves4gz/`.
+
+Open issues: The reader mapping limits are recorded in step 3. No mandatory Phase 2 acceptance check is blocked.
+
+Needs owner: None.

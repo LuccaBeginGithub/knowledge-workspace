@@ -9,11 +9,11 @@ Use LlamaIndex components and integrations wherever they exist. Do not write a g
 | Backend | FastAPI, Python (uv) |
 | RAG and agent | LlamaIndex, `FunctionAgent` |
 | LLM | OpenRouter through `llama_index.llms.openrouter`; `OPENROUTER_API_KEY` and `MODEL_NAME` from `.env` |
-| Parsing | LlamaIndex `DoclingReader` for PDFs and `BeautifulSoupWebReader` with a DJI spec extractor for the verified Chinese spec URLs |
+| Parsing | LlamaIndex `DoclingReader` for PDF, DOCX, PPTX and XLSX. `BeautifulSoupWebReader` snapshot adapter with the verified DJI spec extractor for HTML. `SimpleDirectoryReader` for Markdown and TXT. |
 | Markdown structure | `markdown-it-py` |
 | Chunking | `MarkdownNodeParser`, then `SentenceSplitter` with the Qwen3 tokenizer |
 | Dense embedding | `Qwen/Qwen3-Embedding-0.6B` via `HuggingFaceEmbedding`, 1024 dims, normalized |
-| Sparse encoding | Qdrant BM25 through `QdrantVectorStore(enable_hybrid=True)` (verify in Phase 0) |
+| Sparse encoding | Qdrant BM25 through `QdrantVectorStore(enable_hybrid=True)` with versioned Chinese bigram and dotted-firmware normalization |
 | Vector database | Qdrant server in Docker Compose |
 | Application database | SQLite |
 | Files | Local filesystem under `data/` |
@@ -34,6 +34,7 @@ Candidate pins carried over from the pilot. Phase 0 confirms each resolves, then
 | LlamaIndex packages | | core 0.14.26, readers-docling 0.6.0, readers-web 0.8.0, vector-stores-qdrant 0.11.0, embeddings-huggingface 0.9.0, llms-openrouter 0.7.0 |
 | Retrieval and Markdown dependencies | | qdrant-client 1.20.0, FastEmbed 0.9.1, markdown-it-py 4.3.0, sentence-transformers 6.3.0 |
 | Python AG-UI and HTTP | | llama-index-protocols-ag-ui 0.7.0, ag-ui-protocol 1.0.0, FastAPI 0.165.2, uvicorn 0.56.0 |
+| File upload and plain file reading | | python-multipart 0.0.34, llama-index-readers-file 0.8.0 |
 | CopilotKit and AG-UI client | | CopilotKit runtime and react-core 1.91.0, AG-UI client/core 1.0.5, LlamaIndex bridge 0.3.0, Zod 3.25.76 |
 | Node and pnpm | | Node v22.14.0, pnpm 10.6.4 |
 | Next.js and React | | Next.js 16.5.1, React 19.3.1, TypeScript 6.0.3 |
@@ -53,6 +54,12 @@ cd frontend && pnpm install --frozen-lockfile && pnpm dev
 ## Configuration
 
 `config.yaml` holds application parameters. `.env` holds secrets (`OPENROUTER_API_KEY`, `MODEL_NAME`, `QDRANT_URL`, `LANGFUSE_*`). `.env.example` keeps them blank. Only `backend/config.py` reads either file. Both `.env` and `data/` stay out of version control.
+
+## Sparse index compatibility
+
+`qdrant.sparse_preprocessing` selects `han_bigrams_dotted_firmware` version 1. Both BM25 callbacks use the shared preprocessor in `backend/retrieval/sparse.py`. It emits overlapping Han bigrams and replaces the dots in recognized firmware identifiers with underscores before BM25 tokenization. Source files, Markdown, chunks, payload metadata and dense embedding inputs keep their original text.
+
+`index_configs.sparse_preprocessing` records the policy used to build each collection. Sparse queries must select that stored policy for the target index. When the configured policy differs from the active index, startup queues a rebuild from stored Markdown. A new policy version needs an encoder implementation and regression fixtures. The rebuild uses a separate physical collection and publishes the `dji_production` alias after validation. A failed rebuild retains the current index.
 
 ## Downloads and cost
 
