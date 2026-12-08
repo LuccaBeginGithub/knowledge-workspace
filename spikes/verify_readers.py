@@ -1,11 +1,15 @@
 import argparse
 import json
+import sys
 from collections import Counter
 from pathlib import Path
 
 from markdown_it import MarkdownIt
 
-from reader_tables import dji_specs, merge_issue_tables, table_contents
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from backend.ingestion.reader_tables import dji_specs, merge_issue_tables, table_contents
 
 SPEC_URLS = [
     "https://enterprise.dji.com/cn/matrice-4-series/specs",

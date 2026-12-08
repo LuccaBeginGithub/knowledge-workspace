@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -6,6 +7,11 @@ from fastapi import FastAPI
 
 from backend.api.agent import router as agent_router
 from backend.api.health import router as health_router
+from backend.api.ingestion import router as ingestion_router
+from backend.api.products import router as products_router
+from backend.ingestion import jobs
+from backend.ingestion.indexes import Indexes
+from backend.ingestion.pipeline import Pipeline
 from backend.config import Settings, load_settings
 from backend.storage.database import initialize
 
@@ -35,11 +41,19 @@ def create_app(
     *,
     health_transport: httpx.AsyncBaseTransport | None = None,
     chat_transport: httpx.AsyncBaseTransport | None = None,
+    ingestion_namespace: str = "dji_production",
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.settings = settings or load_settings()
         app.state.database = initialize(app.state.settings.data_dir)
+        app.state.ingestion = Pipeline(app.state.settings, app.state.database,
+                                       Indexes(app.state.settings, app.state.database, ingestion_namespace))
+        app.state.ingestion_wake = wake = asyncio.Event()
+        stop = asyncio.Event()
+        jobs.recover(app.state.database)
+        app.state.ingestion.queue_preprocessing_rebuilds()
+        task = asyncio.create_task(jobs.worker(app.state.ingestion, wake, stop))
         app.state.tracing = start_tracing(app.state.settings)
         try:
             async with (
@@ -50,12 +64,17 @@ def create_app(
                 app.state.chat_client = chat_client
                 yield
         finally:
+            stop.set()
+            wake.set()
+            await task
             if app.state.tracing is not None:
                 app.state.tracing.shutdown()
 
     app = FastAPI(lifespan=lifespan)
     app.include_router(health_router)
     app.include_router(agent_router)
+    app.include_router(ingestion_router)
+    app.include_router(products_router)
     return app
 
 

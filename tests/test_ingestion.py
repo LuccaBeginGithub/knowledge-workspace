@@ -1,0 +1,291 @@
+import json
+import socket
+import tempfile
+import time
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from fastapi.testclient import TestClient
+from llama_index.core.node_parser import SentenceSplitter
+from qdrant_client import QdrantClient
+
+from backend.config import load_settings
+from backend.ingestion import jobs
+from backend.ingestion.chunks import build_chunks
+from backend.ingestion.fetch import fetch_url, resolve_public
+from backend.ingestion.indexes import Indexes
+from backend.ingestion.jobs import IngestionError
+from backend.ingestion.products import extract_product_metadata
+from backend.main import create_app
+from backend.storage.database import connect, initialize
+from backend.storage.files import atomic_write, contained, original_path
+
+
+class IngestionTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.settings = replace(load_settings(), data_dir=Path(folder.name), chat_key="", model_name="",
+                                langfuse_public_key="", langfuse_secret_key="")
+        self.qdrant = QdrantClient(":memory:", force_disable_check_same_thread=True)
+        self.addCleanup(self.qdrant.close)
+        stubs = (
+            patch.object(Indexes, "client", self.qdrant),
+            patch("backend.ingestion.pipeline.tokenizer", return_value=list),
+            patch.object(Indexes, "embed", side_effect=self.embed),
+            patch("backend.ingestion.indexes.sparse_encoder", return_value=self.fake_sparse),
+        )
+        for stub in stubs:
+            stub.start()
+            self.addCleanup(stub.stop)
+        self.app = create_app(self.settings, ingestion_namespace="test_ingestion")
+        self.client = self.enterContext(TestClient(self.app))
+
+    @staticmethod
+    def embed(config, nodes, product_names):
+        for node in nodes:
+            node.embedding = [1.0] + [0.0] * 1023
+
+    @staticmethod
+    def fake_sparse(texts):
+        return [[1] for _ in texts], [[1.] for _ in texts]
+
+    def wait(self, accepted, kb="default"):
+        self.assertEqual(accepted.status_code, 202, accepted.text)
+        job_id = accepted.json()["job_id"]
+        for _ in range(300):
+            job = self.client.get(f"/jobs/{job_id}", params={"kb_id": kb}).json()
+            if job["state"] in jobs.TERMINAL:
+                return job
+            time.sleep(.01)
+        self.fail(f"Job {job_id} did not finish")
+
+    def upload(self, filename, content, *, kb="default", doc_id=None, version="v1"):
+        endpoint = f"/documents/{doc_id}/versions" if doc_id else "/documents/upload"
+        data = {"version": version, "confirmed": "true"} if doc_id else {"version": version}
+        return self.wait(self.client.post(endpoint, params={"kb_id": kb}, data=data,
+                                          files={"file": (filename, content)}), kb)
+
+    def test_dedup_versions_failure_and_history(self):
+        v1 = self.upload("guide_v1.md", b"# Guide\n\nFirst fact.")
+        self.assertEqual(v1["state"], "Ready", v1)
+        doc = v1["document_id"]
+        same = self.upload("guide_v1.md", b"# Guide\n\nFirst fact.")
+        self.assertEqual((same["state"], same["result"]["reason"]), ("Skipped", "same_name_and_hash"))
+        for filename, content, reason in (
+            ("copy.md", b"# Guide\n\nFirst fact.", "duplicate_hash"),
+            ("guide_v1.md", b"# Guide\n\nSecond fact.", "possible_new_version"),
+            ("guide_v2.md", b"# Guide\n\nSecond fact.", "possible_version_name"),
+        ):
+            with self.subTest(reason=reason):
+                result = self.upload(filename, content)
+                self.assertEqual((result["state"], result["result"]["reason"]), ("Skipped", reason))
+        self.assertEqual(sum(self.qdrant.count(c.name).count for c in self.qdrant.get_collections().collections),
+                         v1["result"]["chunk_count"])
+        v2 = self.upload("guide_v1.md", b"# Guide\n\nSecond fact.", doc_id=doc, version="v2")
+        self.assertEqual(v2["state"], "Ready", v2)
+        with patch.object(Indexes, "add", side_effect=RuntimeError("upstream body marker")):
+            v3 = self.upload("guide_v1.md", b"# Guide\n\nTentative fact.", doc_id=doc, version="v3")
+        self.assertEqual(v3["state"], "Failed")
+        self.assertEqual(v3["error"], "Qdrant indexing failed.")
+        versions = self.client.get(f"/documents/{doc}/versions").json()
+        self.assertEqual([(row["version"], row["status"]) for row in versions],
+                         [("v1", "archived"), ("v2", "ready"), ("v3", "failed")])
+        self.assertIn("Second fact.", self.client.get(f"/documents/{doc}/parsed").text)
+        historical = self.client.get(f"/documents/{doc}/chunks", params={"version_id": v1["version_id"]}).json()
+        active = self.client.get(f"/documents/{doc}/chunks").json()
+        self.assertIn("First fact.", historical[0]["text"])
+        self.assertIn("Second fact.", active[0]["text"])
+        self.assertNotEqual(historical[0]["id"], active[0]["id"])
+        self.assertEqual(self.client.get(f"/documents/{doc}/parsed", params={"kb_id": "other"}).status_code, 404)
+
+    def test_url_and_kb_scope(self):
+        html = b'<html lang="zh-CN"><main><h1>Fixture</h1><p>Known fact.</p></main></html>'
+        with patch("backend.ingestion.pipeline.fetch_url",
+                   return_value=(html, "https://example.com/final", "text/html")) as fetch:
+            first = self.wait(self.client.post("/documents/url", json={"url": "HTTPS://EXAMPLE.com:443/#fragment"}))
+            self.assertEqual(first["state"], "Ready", first)
+            repeat = self.wait(self.client.post("/documents/url", json={"url": "https://example.com/"}))
+            self.assertEqual((repeat["state"], repeat["result"]["reason"]), ("Skipped", "source_exists"))
+            self.assertEqual(fetch.call_count, 1)
+        doc = first["document_id"]
+        self.assertEqual(self.client.get(f"/documents/{doc}/original").content, html)
+        result = self.client.get(f"/documents/{doc}/versions").json()[0]
+        self.assertEqual((result["source_url"], result["lang"]), ("https://example.com/final", "zh-CN"))
+        with connect(self.app.state.database) as connection:
+            connection.execute("INSERT INTO knowledge_bases(kb_id,name) VALUES ('other','Other')")
+        for kb in ("default", "other"):
+            job = self.upload("same.md", b"# Shared\n\nA shared fact.", kb=kb)
+            self.assertEqual(job["state"], "Ready", job)
+
+    def test_reindex_uses_existing_files_and_delete_retries(self):
+        item = self.upload("guide.md", b"# Guide\n\nKnown fact.")
+        doc = item["document_id"]
+        before = self.client.get(f"/documents/{doc}/chunks").json()[0]
+        files_before = sorted(path.relative_to(self.settings.data_dir) for path in self.settings.data_dir.rglob("*")
+                              if path.suffix in {".md"})
+        rebuilt = self.wait(self.client.post("/indexes/reindex", json={"chunk_size": 512}))
+        self.assertEqual(rebuilt["state"], "Ready", rebuilt)
+        after = self.client.get(f"/documents/{doc}/chunks").json()[0]
+        self.assertNotEqual(after["id"], before["id"])
+        self.assertEqual(after["text"], before["text"])
+        files_after = sorted(path.relative_to(self.settings.data_dir) for path in self.settings.data_dir.rglob("*")
+                             if path.suffix in {".md"})
+        self.assertEqual(files_before, files_after)
+        with patch.object(self.qdrant, "delete", side_effect=RuntimeError("private details")):
+            failed = self.wait(self.client.delete(f"/documents/{doc}"))
+        self.assertEqual(failed["state"], "Failed")
+        self.assertNotIn("private details", failed["error"])
+        done = self.wait(self.client.post(f"/jobs/{failed['job_id']}/retry"))
+        self.assertEqual(done["state"], "Ready", done)
+        self.assertEqual(self.client.get("/documents").json(), [])
+        self.assertEqual(sum(self.qdrant.count(c.name).count for c in self.qdrant.get_collections().collections), 0)
+        self.assertTrue(all(not (self.settings.data_dir / path).exists() for path in files_before))
+
+    def test_registry_and_preprocessing_rebuild_trigger(self):
+        item = self.client.post("/products", json={"name": "Matrice 4", "aliases": ["M4"]}).json()
+        child = self.client.post("/products", json={"name": "Matrice 4T", "aliases": ["M4T"],
+                                                   "parent_product_id": item["product_id"]}).json()
+        self.assertEqual(self.client.patch(f"/products/{item['product_id']}",
+                                          json={"parent_product_id": child["product_id"]}).status_code, 422)
+        with connect(self.app.state.database, rows=True) as connection:
+            inferred = extract_product_metadata("default", "Matrice 4T.md", None, "Matrice 4 in body",
+                                                 None, connection=connection)
+            self.assertEqual(inferred["product_ids"], [child["product_id"]])
+            conflict = extract_product_metadata("default", "M4T.md", "https://example.com/M4", "# M4T",
+                                                 None, connection=connection)
+            self.assertTrue(conflict["requires_confirmation"])
+        version = self.upload("M4T.md", b"# M4T\n\nKnown fact.")
+        with connect(self.app.state.database) as connection:
+            active = version["result"]["index_config_id"]
+            connection.execute("UPDATE index_configs SET sparse_preprocessing=NULL WHERE index_config_id=?", (active,))
+        self.app.state.ingestion.queue_preprocessing_rebuilds()
+        self.app.state.ingestion.queue_preprocessing_rebuilds()
+        with connect(self.app.state.database, rows=True) as connection:
+            waiting = connection.execute("SELECT * FROM ingestion_jobs WHERE operation='reindex'").fetchall()
+            self.assertEqual(len(waiting), 1)
+            policy = json.loads(waiting[0]["request_json"])["config"]["sparse_preprocessing"]
+            self.assertEqual(json.loads(policy)["version"], 1)
+        self.assertTrue(jobs.run_one(self.app.state.ingestion))
+        result = self.client.get(f"/jobs/{waiting[0]['job_id']}").json()
+        self.assertEqual(result["state"], "Ready", result)
+        self.assertNotEqual(result["result"]["index_config_id"], active)
+        chunks = self.client.get(f"/documents/{version['document_id']}/chunks").json()
+        self.assertEqual(chunks[0]["text"], "# M4T\n\nKnown fact.")
+
+    def test_challenge_failure_and_retry_limit(self):
+        challenge = b"<html><head><title>Just a moment</title></head><body></body></html>"
+        with patch("backend.ingestion.pipeline.fetch_url",
+                   return_value=(challenge, "https://example.com/challenge", "text/html")):
+            failed = self.wait(self.client.post("/documents/url", json={"url": "https://example.com/challenge"}))
+            self.assertEqual(failed["state"], "Failed")
+            self.assertIn("challenge", failed["error"])
+            for attempt in (2, 3):
+                failed = self.wait(self.client.post(f"/jobs/{failed['job_id']}/retry"))
+                self.assertEqual((failed["state"], failed["attempts"]), ("Failed", attempt))
+        self.assertEqual(self.client.post(f"/jobs/{failed['job_id']}/retry").status_code, 409)
+
+
+class IngestionHelperTests(unittest.TestCase):
+    def test_schema_migration_and_contained_atomic_writes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            db = root / "app.db"
+            schema = Path(__file__).resolve().parents[1] / "backend" / "storage" / "schema.sql"
+            with connect(db) as connection:
+                connection.executescript(schema.read_text())
+                connection.execute("INSERT INTO documents(document_id,kb_id,name,source_type) VALUES ('d','default','Doc','pdf')")
+                connection.execute("INSERT INTO document_versions(version_id,document_id,version,status) VALUES ('v','d','v1','ready')")
+                connection.execute("UPDATE documents SET active_version_id='v'")
+            initialize(root)
+            initialize(root)
+            with connect(db) as connection:
+                self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(connection.execute("SELECT active_version_id FROM documents").fetchone(), ("v",))
+            with self.assertRaises(ValueError):
+                original_path("../escape", "v1", "md")
+            with self.assertRaises(ValueError):
+                contained(root, "../escape")
+            artifact = root / "original" / "test"
+            expected = atomic_write(artifact, (b"abc",), 3, hash_bytes=True)
+            self.assertEqual(expected, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+            with self.assertRaises(ValueError):
+                atomic_write(artifact, (b"large",), 3)
+            self.assertEqual(artifact.read_bytes(), b"abc")
+
+    def test_private_targets_and_redirect_are_rejected_before_connecting(self):
+        for ip in ("127.0.0.1", "192.168.1.1", "169.254.169.254", "168.63.129.16", "::1", "fe80::1"):
+            with self.subTest(ip=ip), patch("socket.getaddrinfo", return_value=[
+                (socket.AF_INET, socket.SOCK_STREAM, 0, "", (ip, 443)),
+            ]):
+                with self.assertRaisesRegex(IngestionError, "non-public"):
+                    resolve_public("example.com", 443, 1)
+        headers = Mock(status=302)
+        headers.getheader.return_value = "http://127.0.0.1/private"
+        connection = Mock()
+        connection.getresponse.return_value.__enter__ = Mock(return_value=headers)
+        connection.getresponse.return_value.__exit__ = Mock(return_value=False)
+        opened = Mock(return_value=connection)
+        resolve = Mock(side_effect=["93.184.216.34", IngestionError("Blocked private destination")])
+        with self.assertRaisesRegex(IngestionError, "private"):
+            fetch_url("https://example.com", load_settings().parameters["parsing"], resolve=resolve, connect=opened)
+        self.assertEqual(opened.call_count, 1)
+        self.assertEqual(resolve.call_args.args[0], "127.0.0.1")
+
+    def test_fetch_limits_and_connection_headers(self):
+        config = load_settings().parameters["parsing"] | {"max_file_size_mb": 0, "max_redirects": 0}
+        response = Mock(status=200)
+        response.getheader.side_effect = lambda key, default=None: default
+        response.read1.return_value = b"oversized block"
+        connection = Mock()
+        connection.getresponse.return_value.__enter__ = Mock(return_value=response)
+        connection.getresponse.return_value.__exit__ = Mock(return_value=False)
+        opened = Mock(return_value=connection)
+        resolver = Mock(return_value="93.184.216.34")
+        with self.assertRaisesRegex(IngestionError, "size limit"):
+            fetch_url("https://example.com", config, resolve=resolver, connect=opened)
+        self.assertIn("User-Agent", connection.request.call_args.kwargs["headers"])
+        self.assertEqual(opened.call_args.args[1], "93.184.216.34")
+        response.status = 302
+        response.getheader.side_effect = None
+        response.getheader.return_value = "https://example.com/next"
+        with self.assertRaisesRegex(IngestionError, "redirect limit"):
+            fetch_url("https://example.com", config, resolve=resolver, connect=opened)
+        with self.assertRaisesRegex(IngestionError, "timed out"):
+            fetch_url("https://example.com", config, resolve=Mock(side_effect=TimeoutError), connect=opened)
+
+    def test_restart_requeues_interrupted_job_with_same_identifier(self):
+        with tempfile.TemporaryDirectory() as root:
+            database = initialize(Path(root))
+            job_id = jobs.enqueue(database, "default", "ingest", {"version": "v1"})
+            self.assertEqual(jobs.claim(database)["job_id"], job_id)
+            self.assertIsNone(jobs.claim(database))
+            jobs.update(database, job_id, "Indexing")
+            jobs.recover(database)
+            self.assertEqual(jobs.get_job(database, "default", job_id)["state"], "Pending")
+            self.assertEqual(jobs.claim(database)["job_id"], job_id)
+            self.assertEqual(jobs.get_job(database, "default", job_id)["attempts"], 1)
+
+    def test_table_chunks_and_final_relationships(self):
+        header = "| Item | Value |\n| --- | --- |"
+        table = header + "\n" + "\n".join(f"| Row {number} | {'entry ' * 10} |" for number in range(6))
+        metadata = {"document_id": "doc", "version_id": "version", "title": "Title"}
+        config = {"index_config_id": "fixture", "chunk_size": 128, "chunk_overlap": 0}
+        native = SentenceSplitter(chunk_size=128, chunk_overlap=0, tokenizer=list).split_text(table)
+        self.assertTrue(any("entry" in chunk and header not in chunk for chunk in native))
+        nodes = build_chunks("# Title\n\n" + table, metadata, config, list)
+        tables = [node for node in nodes if node.text.startswith("|")]
+        self.assertGreater(len(tables), 1)
+        self.assertTrue(all(node.text.startswith(header) and len(node.text) <= 128 for node in tables))
+        self.assertTrue(all(node.metadata["heading_path"] == ["Title"] for node in tables))
+        for index, node in enumerate(nodes):
+            expected = nodes[index + 1].id_ if index < len(nodes) - 1 else None
+            self.assertEqual(node.metadata["next_node_id"], expected)
+        different = build_chunks("# Title\n\n" + table, metadata, config | {"index_config_id": "next"}, list)
+        self.assertTrue({node.id_ for node in nodes}.isdisjoint(node.id_ for node in different))
+        oversize = header + "\n| Root cause | " + "very long workaround " * 20 + "|"
+        fragments = build_chunks(oversize, metadata, config, list)
+        self.assertGreater(len(fragments), 1)
+        self.assertTrue(all(node.text.startswith(header) and "Root cause" in node.text for node in fragments))
