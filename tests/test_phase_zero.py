@@ -9,7 +9,7 @@ from llama_index.readers.web import BeautifulSoupWebReader
 from spikes.ag_ui_server import app
 from spikes.reader_tables import dji_specs, merge_issue_tables, table_contents
 from spikes.verify_ag_ui import RUN_INPUT, verify_wire
-from spikes.verify_retrieval import sparse_text
+from backend.retrieval.sparse import sparse_text
 from spikes.verify_sections import (
     EXPECTED_RANGES,
     FIXTURE,

@@ -31,6 +31,8 @@ class ConfigurationTests(unittest.TestCase):
                     assert_values(value, expected_value)
 
         self.assertEqual(len(actual.parameters), 11)
+        phase_two = expected.parameters["qdrant"].pop("sparse_preprocessing")
+        self.assertEqual(phase_two, {"name": "han_bigrams_dotted_firmware", "version": 1})
         assert_values(actual.parameters, expected.parameters)
         self.assertFalse(actual.chat_configured)
         self.assertEqual(actual.qdrant_url, "http://127.0.0.1:6333")

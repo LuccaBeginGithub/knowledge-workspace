@@ -6,7 +6,8 @@ ingestion: {hash_algorithm: sha256, duplicate_policy: skip, version_policy: expl
   keep_previous_versions: true, workers: 1, retry_count: 2}
 chunking: {strategy: markdown_then_sentence, chunk_size: 256, chunk_overlap: 0}
 embedding: {model: Qwen/Qwen3-Embedding-0.6B, dimensions: 1024, batch_size: 16, normalize: true}
-qdrant: {dense_distance: cosine, sparse_model: Qdrant/bm25, enable_hybrid: true}
+qdrant: {dense_distance: cosine, sparse_model: Qdrant/bm25, enable_hybrid: true,
+  sparse_preprocessing: {name: han_bigrams_dotted_firmware, version: 1}}
 retrieval: {default_mode: hybrid, default_top_k: 5, max_top_k: 30, dense_candidate_k: 10, sparse_candidate_k: 10,
   fusion_mode: rrf, reranking: false, auto_expansion: false}
 context_expansion: {default_num_nodes: 1, max_num_nodes: 5}

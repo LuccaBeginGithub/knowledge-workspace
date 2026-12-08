@@ -1,7 +1,6 @@
 import argparse
 import json
 import math
-import re
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -10,9 +9,9 @@ from llama_index.core.schema import TextNode
 from llama_index.core.vector_stores.types import VectorStoreQuery, VectorStoreQueryMode
 from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 from llama_index.vector_stores.qdrant import QdrantVectorStore
-from llama_index.vector_stores.qdrant.utils import fastembed_sparse_encoder
 from qdrant_client import QdrantClient
 
+from backend.retrieval.sparse import PHASE_ZERO_PREPROCESSING, sparse_encoder, sparse_text
 from spikes.model_settings import MODEL, QUERY_PROMPT, REVISION
 
 
@@ -25,18 +24,7 @@ SAMPLES = {
     "firmware_other": "Previous release V13.01.00.11 was used in the test.",
 }
 QUESTION = "What charges the aircraft after it lands at the station?"
-FIRMWARE = re.compile(r"\bV\d+(?:\.\d+){3}\b", re.IGNORECASE)
-HAN_RUN = re.compile(r"[\u3400-\u9fff]+")
 KEYWORDS = {"充电": "charge_zh", "M4T": "model_zh", "V13.01.00.10": "firmware_zh"}
-
-
-def sparse_text(text):
-    def han_bigrams(match):
-        word = match[0]
-        return " " + (" ".join(word[i:i + 2] for i in range(len(word) - 1)) or word) + " "
-
-    text = FIRMWARE.sub(lambda match: match[0].replace(".", "_"), text)
-    return HAN_RUN.sub(han_bigrams, text)
 
 
 def check_embedding(embedding):
@@ -117,10 +105,7 @@ def verify(url, device):
         version = "V13.01.00.10"
         assert search(store, VectorStoreQueryMode.HYBRID, text=version, vector=model.get_query_embedding(version))
 
-        encoder = fastembed_sparse_encoder(model_name="Qdrant/bm25")
-
-        def encode(texts):
-            return encoder([sparse_text(text) for text in texts])
+        encode = sparse_encoder("Qdrant/bm25", PHASE_ZERO_PREPROCESSING)
 
         tuned = QdrantVectorStore(
             collection_name=names[2], client=client, enable_hybrid=True, fastembed_sparse_model="Qdrant/bm25",
