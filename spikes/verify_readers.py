@@ -5,6 +5,7 @@ from pathlib import Path
 
 from markdown_it import MarkdownIt
 
+from reader_tables import dji_specs, merge_issue_tables, table_contents
 
 SPEC_URLS = [
     "https://enterprise.dji.com/cn/matrice-4-series/specs",
@@ -105,6 +106,17 @@ def verify_web():
                 continue
             print(type(reader).__name__, url, [reader_summary(doc.text, baseline[url]) for doc in documents])
 
+    reader = BeautifulSoupWebReader(website_extractor={"enterprise.dji.com": dji_specs})
+    for url, expected in baseline.items():
+        (document,) = reader.load_data([url])
+        tables = table_contents(document.text)
+        rows = [row for table in tables for row in table[1:]]
+        normalize = lambda cell: "".join(cell.split())
+        differences = [(index, actual, wanted) for index, (actual, wanted) in enumerate(zip(rows, expected))
+                       if list(map(normalize, actual)) != list(map(normalize, wanted))]
+        print("DJI extractor:", url, len(tables), len(rows), "cell differences:", differences[:10])
+        assert len(rows) == len(expected) and not differences
+
 
 def verify_pdf(path):
     from llama_index.readers.docling import DoclingReader
@@ -131,8 +143,10 @@ def verify_pdf(path):
     ])
     separated_pages = [part.strip() for part in export.text.split(PAGE_BREAK)]
     numbered_pages = []
+    pages = {}
     for page in sorted(document.pages):
         page_content = document.export_to_markdown(page_no=page, image_placeholder="")
+        pages[page] = page_content
         numbered_pages.append(f"<!-- page: {page} -->\n\n{page_content}")
         print("page:", page, markdown_summary(page_content), "first header cells:",
               table_headers(page_content))
@@ -145,6 +159,25 @@ def verify_pdf(path):
     print("page exports match full export segments:", separated_pages == [
         page.split("\n\n", 1)[1].strip() for page in numbered_pages
     ])
+    pairs = [(1, 2), (3, 4)]
+    for start, continuation in pairs:
+        for page in (start, continuation):
+            assert any(table.data.num_cols == 3 and [prov.page_no for prov in table.prov] == [page]
+                       for table in document.tables)
+    merged = merge_issue_tables(pages, pairs)
+    tables = table_contents(merged)
+    assert len(tables) == 3
+    for output, (start, continuation) in zip(tables[1:], pairs):
+        first_table = table_contents(pages[start])[-1]
+        continued_rows = table_contents(pages[continuation])[0]
+        assert output[:len(first_table)] == first_table
+        marker = f"<!-- source-page: {continuation} -->"
+        marked_rows = output[len(first_table):]
+        assert len(marked_rows) == len(continued_rows)
+        assert [[row[0].removeprefix(marker).strip(), *row[1:]] for row in marked_rows] == continued_rows
+        assert all(row[0].startswith(marker) for row in marked_rows)
+    assert all(merged.count(f"<!-- page: {page} -->") == 1 for page in pages)
+    print("merged Markdown:", markdown_summary(merged), "page provenance verified for both continuations")
 
 
 if __name__ == "__main__":

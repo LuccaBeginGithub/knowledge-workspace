@@ -8,10 +8,12 @@ dependencies = [
     "llama-index-core",
     "llama-index-embeddings-huggingface",
     "llama-index-llms-openrouter",
+    "llama-index-protocols-ag-ui[fastapi]==0.7.0",
     "llama-index-readers-docling",
     "llama-index-readers-web",
     "llama-index-vector-stores-qdrant",
     "markdown-it-py",
     "qdrant-client",
     "sentence-transformers",
+    "uvicorn>=0.56.0",
 ]

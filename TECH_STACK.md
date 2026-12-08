@@ -9,7 +9,7 @@ Use LlamaIndex components and integrations wherever they exist. Do not write a g
 | Backend | FastAPI, Python (uv) |
 | RAG and agent | LlamaIndex, `FunctionAgent` |
 | LLM | OpenRouter through `llama_index.llms.openrouter`; `OPENROUTER_API_KEY` and `MODEL_NAME` from `.env` |
-| Parsing | LlamaIndex readers with the Docling integration; web reader chosen in Phase 0; browser reader optional |
+| Parsing | LlamaIndex `DoclingReader` for PDFs and `BeautifulSoupWebReader` with a DJI spec extractor for the verified Chinese spec URLs |
 | Markdown structure | `markdown-it-py` |
 | Chunking | `MarkdownNodeParser`, then `SentenceSplitter` with the Qwen3 tokenizer |
 | Dense embedding | `Qwen/Qwen3-Embedding-0.6B` via `HuggingFaceEmbedding`, 1024 dims, normalized |
@@ -30,10 +30,13 @@ Candidate pins carried over from the pilot. Phase 0 confirms each resolves, then
 | uv | 0.13.8 | 0.13.8 |
 | Qdrant image | `qdrant/qdrant:v1.20.3` | `qdrant/qdrant:v1.20.3` |
 | Docling | `docling==2.156.0` | `docling==2.156.0` |
-| Embedding model revision | `f57bff507cba2367b3afbfbc9847736d3f2479cb` | |
+| Embedding model revision | `f57bff507cba2367b3afbfbc9847736d3f2479cb` | `f57bff507cba2367b3afbfbc9847736d3f2479cb` |
 | LlamaIndex packages | | core 0.14.26, readers-docling 0.6.0, readers-web 0.8.0, vector-stores-qdrant 0.11.0, embeddings-huggingface 0.9.0, llms-openrouter 0.7.0 |
 | Retrieval and Markdown dependencies | | qdrant-client 1.20.0, FastEmbed 0.9.1, markdown-it-py 4.3.0, sentence-transformers 6.3.0 |
-| Node and pnpm | | |
+| Python AG-UI and HTTP | | llama-index-protocols-ag-ui 0.7.0, ag-ui-protocol 1.0.0, FastAPI 0.165.2, uvicorn 0.56.0 |
+| CopilotKit and AG-UI client | | CopilotKit runtime and react-core 1.91.0, AG-UI client/core 1.0.5, LlamaIndex bridge 0.3.0, Zod 3.25.76 |
+| Node and pnpm | | Node v22.14.0, pnpm 10.6.4 |
+| Next.js and React | | Next.js 16.5.1, React 19.3.1, TypeScript 6.0.3 |
 
 ## Commands
 

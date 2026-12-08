@@ -1,6 +1,6 @@
 # Status
 
-Phase 0 is blocked at reader verification. The Python dependency lock and pinned Qdrant server are verified. Later phases are pending.
+Phase 0 verification is complete. All ten brief items passed their verification criteria with the settings and limitations below. Phase 1 is pending.
 
 ## Phase 0, step 1, 2026-12-08
 
@@ -85,19 +85,143 @@ Needs owner:
 - **Web.** Approve heading-based specs from `SimpleWebPageReader`, or approve a DJI-specific extractor using the existing `BeautifulSoupWebReader(website_extractor=...)` hook to convert the labeled lists into Markdown tables.
 - **PDF.** Approve page-local tables with page markers, or approve a Docling post-processing probe to merge continuation rows and verify a way to retain the original row page numbers.
 
-## Phase 0 verification results
+## Phase 0, step 2 resumed, 2026-12-08
 
-| Brief item | Result |
+State: done
+
+Commands: Reran the two `spikes/verify_readers.py` commands above. Both exited 0. The Playwright run used the existing Chromium installation.
+
+Result: `BeautifulSoupWebReader(website_extractor={"enterprise.dji.com": dji_specs}).load_data([url])` rendered the Matrice 4 Series page as 16 tables with 167 data rows and Dock 2 as 24 tables with 149 data rows. The ordered pairs agreed with the Chinese Chromium baseline after whitespace was ignored. The extractor escapes Markdown cell delimiters and uses HTML line breaks for multiline values. Chromium found the same rows with JavaScript off and on. [Matrice 4 Series specs](https://enterprise.dji.com/cn/matrice-4-series/specs) · [Dock 2 specs](https://enterprise.dji.com/cn/dock-2/specs)
+
+The Docling postprocessor combined pages 1–2 and 3–4. Markdown now contains tables of 7, 13 and 12 rows including headers, and six H2 headings. The two merged issue tables preserve all 12 and 11 data rows, including the first rows Docling had promoted to headers on the continuation pages. All four standalone `<!-- page: N -->` markers remained, and every moved row retained a verified inline `<!-- source-page: N -->` marker. The output keeps each issue table together under its starting page. Continuation rows appear before the standalone marker for their source page, so citations for those rows must use the inline marker. [Known Issues PDF](https://dl.djicdn.com/downloads/DJI_Matrice_4_Series/20250415/DJI_Matrice_4_Series_Known_Issue_List_CN.pdf)
+
+Decisions made: Used the reader's hostname hook with source-specific selectors. Local Playwright captured both JavaScript settings. A resumed Playwright MCP run also confirmed the exact Chinese URLs, 16 and 24 groups, 167 and 149 rows, and zero HTML tables. Used the two page pairs confirmed against this PDF and Docling's table provenance. The postprocessor has no automatic detection of arbitrary continuation tables.
+
+Open issues: Typography and whitespace equivalence were outside the cell comparison. The table logic has been verified on the two supplied web pages and the supplied PDF.
+
+Needs owner: None.
+
+## Phase 0, step 3, 2026-12-08
+
+State: done
+
+Commands: `HF_HUB_OFFLINE=1 uv run --project spikes --locked --no-sync python -u -m spikes.verify_sections` exited 0.
+
+Result: `MarkdownIt().enable("table")` yielded the following zero-based, half-open ranges. Take the first following `heading_open` at an equal or shallower level as the exclusive end, or use EOF. Use the heading start line to distinguish repeated titles.
+
+| Heading | Token map | Section slice |
+| --- | --- | --- |
+| H1 Guide | `[0, 1)` | `[0, 18)` |
+| H2 Specs | `[4, 5)` | `[4, 14)` |
+| H3 Details | `[10, 11)` | `[10, 14)` |
+| H2 Specs | `[14, 15)` | `[14, 18)` |
+| H1 Maintenance | `[18, 19)` | `[18, 21)` |
+
+The five `MarkdownNodeParser` nodes `S0`, `S1`, `S2`, `S3`, `S4` formed a valid bidirectional chain. At size 256, the final order was `S0.0`, `S1.0`, `S2.0` through `S2.4`, `S3.0`, `S4.0`. At size 512, it was `S0.0`, `S1.0`, `S2.0`, `S2.1`, `S3.0`, `S4.0`. Each node's previous link matched its predecessor in the list, including 4 within-section and 4 cross-section links at 256, and 1 within-section and 4 cross-section links at 512. All 8 and 5 expected next links were missing, respectively. There were no stale IDs and both outer boundaries were correct. Rebuilding both directions from the final per-document order passed both runs.
+
+`AutoTokenizer.from_pretrained("Qwen/Qwen3-Embedding-0.6B", revision=..., local_files_only=True)` supplied `partial(tokenizer.encode, add_special_tokens=False)` to `SentenceSplitter` with `chunk_overlap=32`. An independent tokenizer call on the resulting text confirmed these counts. The splitter reserves capacity for node metadata.
+
+| Chunk limit | Chunks | Min | Median | Max |
+| --- | ---: | ---: | ---: | ---: |
+| 256 | 9 | 15 | 84 | 216 |
+| 512 | 6 | 15 | 23 | 468 |
+
+Decisions made: Recompute neighbor links after the final split. Use the pinned tokenizer without special tokens.
+
+Open issues: The splitter's forward links fail without recomputation.
+
+Needs owner: None.
+
+## Phase 0, step 4, 2026-12-08
+
+State: done
+
+Commands: `docker run --detach --rm --name knowledge-workspace-phase0-qdrant --publish 127.0.0.1::6333 qdrant/qdrant:v1.20.3`, `docker port knowledge-workspace-phase0-qdrant 6333/tcp`, and `HF_HUB_OFFLINE=1 uv run --project spikes --locked --no-sync python -u -m spikes.verify_retrieval --url http://127.0.0.1:64388 --device cpu` exited 0. The Qdrant server was reached at `127.0.0.1:64388`. The first offline sparse load needed one online run to retrieve 18 FastEmbed files. The FastEmbed cache measured 92 KiB afterward.
+
+Result: `HuggingFaceEmbedding` loaded the pinned Qwen snapshot using `local_files_only=True`, `truncate_dim=1024`, `normalize=True`, `device="cpu"` and `model_kwargs={"dtype": "float32"}`. Cached weights were 1,191,586,416 bytes, and the Hub cache stayed at 1.4 GiB with zero new weight downloads. Query norm was 1.000000043 and six passage norms ranged from 0.999999963 to 1.000000079. The default bfloat16 CPU trial returned a query norm of 1.001556822, outside the spike's `1e-5` tolerance. The first offline snapshot enumeration flagged a missing `.gitattributes` file. The probe then resolved the model weights directly at the pinned revision and loaded only the files the adapter needed.
+
+The adapter passed `prompt_name="query"` to Sentence Transformers, which prepended `Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: `. It passed `prompt_name="text"` for passages, with an empty prompt. Dense retrieval for “What charges the aircraft after it lands at the station?” put the predefined Chinese chunk `charge_zh` first of six. The ordered names and cosine scores were `charge_zh` 0.506729, `model_zh` 0.261041, `battery_en` 0.227960, `firmware_zh` 0.189302, `firmware_other` 0.178599, and `storage_zh` 0.160181. [Qwen model card](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)
+
+`QdrantVectorStore(enable_hybrid=True, fastembed_sparse_model="Qdrant/bm25")` used `text-dense` (cosine, 1024) and `text-sparse-new` (IDF). Both default disposable collections held six points with both fields and identical schemas. `VectorStoreQuery` ran `DEFAULT`, `SPARSE` and `HYBRID` with dense, sparse and merged limits 6. The integration batched two separate queries, then called LlamaIndex `relative_score_fusion(alpha=0.5, top_k=6)`. Fusion normalizes each nonconstant score list by its range before blending. Constant score lists keep their original scores, so fused scores can exceed 1. RRF is a separate Qdrant Query API option and was not executed here. [Qdrant hybrid queries](https://qdrant.tech/documentation/search/hybrid-queries/)
+
+| Sparse query | Default BM25 | Same BM25 after tokenization adjustment |
+| --- | --- | --- |
+| `充电` | No hits | `charge_zh` 4.826138 |
+| `M4T` | `model_zh` 4.352706 | `model_zh` 4.261496 |
+| `V13.01.00.10` | `firmware_zh` 12.872330, `firmware_other` 8.521091 | `firmware_zh` 4.295248 |
+
+Default hybrid ranked `firmware_zh`, `firmware_other`, `model_zh`, `charge_zh`, `battery_en`, `storage_zh` at 0.933069, 0.5, 0.127394, 0.089749, 0.065603 and 0.0. The adjusted path ranked the same names in the same order, with the first score 2.580694. The three final `test_` collections (`test_phase0_3677f7384cdc`, `test_phase0_c6212ab20f8f`, `test_phase0_bea801b186b5`) were deleted and checked for absence. `docker stop knowledge-workspace-phase0-qdrant` exited 0, and `docker ps -a --filter name=knowledge-workspace-phase0-qdrant --format '{{.Names}}'` returned no names.
+
+Decisions made: Tested the same BM25 encoder with symmetric Chinese character bigrams and dotted-firmware token normalization through `sparse_doc_fn` and `sparse_query_fn`. It required a third index to verify the change without affecting the default collections. The adjusted input recovered `充电` and gave an exact firmware hit on this fixture. It adds a linear text scan, up to `n−1` bigrams for `n` contiguous Han characters, a sparse rebuild and potentially more postings. A Chinese dictionary segmenter with protected firmware tokens would add dictionary storage and CPU work at indexing and query time, usually with fewer postings than bigrams. Learned sparse BGE-M3 would add a separate model download, model memory and neural inference on both paths while keeping Qwen dense embeddings. Corpus-scale storage and latency were unmeasured. [BGE-M3 model card](https://huggingface.co/BAAI/bge-m3)
+
+Open issues: The default Chinese substring check failed. Default firmware BM25 admits near-version matches. The alternative passed the three fixture queries, with broader Chinese retrieval quality and storage costs still unmeasured.
+
+Needs owner: None for Phase 0 verification. The later implementation must explicitly select a sparse tokenization policy.
+
+## Phase 0, step 5, 2026-12-08
+
+State: done
+
+Commands: `uv run --project spikes --locked --no-sync python -u spikes/verify_openrouter.py` returned exit 0 after an initial connection error returned exit 1 with zero stream frames and no request ID.
+
+Result: Configured `deepseek/deepseek-v4.1-flash-1017` supported streamed function calling through `OpenRouter(is_function_calling_model=True, max_retries=0, max_tokens=256, temperature=0, timeout=45).stream_chat_with_tools([tool], user_msg=..., tool_required=True)`. Observed six frames, cumulative tool argument lengths `[0, 12]`, and one assembled call `double({"value": 21})`. The tool ran once and returned 42. The request streamed successfully. The argument JSON arrived as one nonempty fragment. [OpenRouter model catalog](https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017)
+
+Open issues: The first transport attempt failed before a stream was received. The one successful request verifies the configured model on this tool fixture.
+
+Needs owner: None.
+
+## Phase 0, step 6, 2026-12-08
+
+State: done
+
+| Command or check | Result |
 | --- | --- |
-| 1. Pins | Python lock and installation succeeded, and the pinned Qdrant server responded. Qwen model loading and the client check are pending. |
-| 2. Web reader | Blocked. Browser baseline has 167 Matrice 4 Series rows and 149 Dock 2 rows. All three readers emitted zero Markdown table rows. |
-| 3. PDF to Markdown | Blocked. All four page markers are reproducible. Both cross-page issue tables were exported as page-local fragments. |
-| 4. Qdrant hybrid search | Pending. The locked spike environment is available. The disposable server can be restarted with the recorded command. |
-| 5. Node relationships | Pending. The locked LlamaIndex environment is available. |
-| 6. Tokenizer | Pending. The candidate snapshot exists locally. The Qwen3 tokenizer and splitter have yet to be exercised together. |
-| 7. Embedding | Pending. The existing cache was measured. Model load, normalization and retrieval rank remain unverified. |
-| 8. OpenRouter tool calling | Pending. Both required settings are present in `.env`. No API request was made. |
-| 9. CopilotKit, AG-UI and LlamaIndex | Pending. The local Node and pnpm versions were observed. The integration and endpoint still need a live check. |
-| 10. Markdown sections | Pending. The fixture probe still needs to run. |
+| `uv run --project spikes --locked --no-sync uvicorn spikes.ag_ui_server:app --host 127.0.0.1 --port 8430` | Running FastAPI probe with LlamaIndex's AG-UI workflow router. |
+| `pnpm --dir spikes/ag_ui_client install --frozen-lockfile --offline` and `pnpm --dir spikes/ag_ui_client exec tsc --noEmit` | Both exit 0. Final pnpm lockfile resolves one AG-UI client/core peer context with Zod 3.25.76. |
+| `NEXT_TELEMETRY_DISABLED=1 pnpm --dir spikes/ag_ui_client dev` | Next.js 16.5.1 on `127.0.0.1:3430` with Node v22.14.0 and pnpm 10.6.4. CopilotKit React and runtime 1.91.0, AG-UI JS client/core 1.0.5, TS bridge 0.3.0, and React 19.3.1. |
+| `PLAYWRIGHT_BROWSERS_PATH=/private/tmp/knowledge-workspace-phase0-playwright uv run --project spikes --locked --no-sync python -u -m spikes.verify_ag_ui --browser http://127.0.0.1:3430` | Exit 0. Direct HTTP and Chromium both saw the call, the correlated result and completion in order. |
+| Playwright MCP `browser_navigate`, `browser_click` and `browser_evaluate` | Repeated the browser run and observed the same call and result before `RUN_FINISHED`. |
 
-Needs owner: Decisions on the web and PDF table formats above.
+Result: CopilotKit `CopilotKitProvider` and `useAgent` connected to Next.js runtime v2. `createCopilotRuntimeHandler({ runtime, basePath: "/api/copilotkit" })` served `GET /api/copilotkit/info` and `POST /api/copilotkit/agent/phase0/run` with HTTP 200. `LlamaIndexAgent({ url: "http://127.0.0.1:8430/agent/run" })` forwarded to FastAPI. Python used `llama-index-protocols-ag-ui` 0.7.0, `ag-ui-protocol` 1.0.0, FastAPI 0.165.2 and uvicorn 0.56.0. `get_ag_ui_workflow_router(llm=llm, backend_tools=[double])` registered `/run` under prefix `/agent`. [CopilotKit LlamaIndex integration](https://docs.copilotkit.ai/llamaindex) · [LlamaIndex AG-UI router](https://pypi.org/project/llama-index-protocols-ag-ui/0.7.0/)
+
+`POST /agent/run` accepted JSON with `threadId`, `runId` and `messages`. The probe also sent empty `state`, `tools`, `context` and `forwardedProps`. A second direct request with only the three required fields completed. The response was HTTP 200 with `Content-Type: text/event-stream; charset=utf-8`. The wire order was `RUN_STARTED`, `STATE_SNAPSHOT`, `TOOL_CALL_CHUNK`, `MESSAGES_SNAPSHOT`, `STATE_SNAPSHOT`, `MESSAGES_SNAPSHOT`, two `TEXT_MESSAGE_CHUNK` events, `MESSAGES_SNAPSHOT` and `RUN_FINISHED`. `RUN_STARTED` declared protocol `1.0`. The tool result message with `content: "42"` carried the same `toolCallId: "call_phase0"` as the call. The browser received `TOOL_CALL_START`, `TOOL_CALL_ARGS`, `TOOL_CALL_END` and the result in two snapshots before completion. The second snapshot repeated the same tool result and did not execute the tool again.
+
+Decisions made: Used the library's default `AGUIChatWorkflow` with mocked streamed model frames and a real LlamaIndex tool call. The built-in router path uses that workflow. A future app built around `FunctionAgent` must explicitly wire its workflow events to AG-UI or adopt the built-in workflow. The live OpenRouter evidence is in step 5. The first frontend attempt exposed two AG-UI class identities under separate Zod peers and a missing provider export in the headless entry. Pinning Zod 3.25.76 and switching to the installed `/v2` provider export resolved both.
+
+Open issues: This harness does not exercise an app-specific `FunctionAgent` bridge or authenticated thread operations. The default adapter publishes backend tool results in message snapshots.
+
+Needs owner: None for the Phase 0 integration check.
+
+## Phase 0, step 7, 2026-12-08
+
+State: done
+
+Commands: `uv lock --check --project spikes` resolved 247 packages. `uv sync --locked --project spikes` checked 224 installed packages. `UV_PROJECT=spikes uv run --locked python -m unittest discover -s tests` exited 0 with 6 tests passed. The suite uses synthetic inputs and a mocked chat transport, with no live network or credential dependency.
+
+### Phase 0 acceptance matrix
+
+| Brief requirement | Status | Verified result |
+| --- | --- | --- |
+| 1. Resolve and identify pins | PASS | Python 3.12.16, uv 0.13.8, pinned Qdrant 1.20.3 image, package locks, Qwen revision and Node/pnpm versions verified. |
+| 2. Chinese web reader and table rows | PASS | The approved DJI extractor reproduced 167 and 149 rows in Markdown, with equivalent browser row counts with and without JavaScript. |
+| 3. Docling PDF, page markers and spanning tables | PASS | Four pages, six H2s, 12 and 11 issue rows in two merged tables, with continuation-page provenance. |
+| 4. Qdrant hybrid search, keyword behavior, and second collection | PASS | Dense, sparse and hybrid modes ran. Fusion is relative-score. Both default collections shared the schema. The adjusted BM25 probe passed the three keyword fixtures. |
+| 5. LlamaIndex previous/next relationships | PASS | Raw defects were measured. Recomputing links yielded the expected final order within and across sections at both chunk sizes. |
+| 6. Qwen3 tokenizer and splitter | PASS | Both budgets passed independent Qwen token recounts. |
+| 7. Embedding dimension, normalization and cross-lingual rank | PASS | The pinned model produced 1024-dimensional unit vectors on CPU float32. The designated Chinese passage ranked 1 of 6. |
+| 8. OpenRouter tool calling and streaming | PASS | The configured model streamed one valid `double(21)` call. Local tool execution produced 42. |
+| 9. CopilotKit, AG-UI and LlamaIndex | PASS | Next.js runtime and Playwright MCP verified browser tool events and result before completion. FastAPI `POST /agent/run` streamed the deterministic workflow. |
+| 10. Markdown section ranges | PASS | All five half-open ranges matched the hand-written fixture, including repeated headings and nested sections. |
+| Final unittest suite | PASS | Exit 0, 6 tests passed. |
+
+| Baseline behavior tested | Status | Observed limitation |
+| --- | --- | --- |
+| Generic DJI web readers produce Markdown tables | FAIL | Zero table blocks from all three generic configurations. The approved DJI extractor supplies them. |
+| Default Docling joins cross-page issue tables | FAIL | It split both tables and promoted the first continuation row to the header. The approved postprocessor preserves the rows and provenance. |
+| Default BM25 matches Chinese substrings and uniquely identifies dotted firmware | FAIL | No `充电` hit, and the near firmware version also matched. Same-encoder tokenization adjustment passed the fixture. |
+| Raw splitter provides final forward links | FAIL | Every expected `NEXT` link was absent. Recomputing from final order passed. |
+| Default CPU bfloat16 meets `1e-5` norm tolerance | FAIL | The query norm was 1.001556822. CPU float32 passed. |
+
+Open issues: No mandatory Phase 0 check is blocked. Fixture size, source-specific reader behavior, and the AG-UI workflow boundary are documented above.
+
+Needs owner: None. Phase 1 has not started.
