@@ -1,6 +1,6 @@
 # Status
 
-Phase 0 verification is complete. All ten brief items passed their verification criteria with the settings and limitations below. Phase 1 is pending.
+Phase 0 verification is complete. All ten brief items passed their verification criteria with the settings and limitations below. Phase 1 implementation is in progress.
 
 ## Phase 0, step 1, 2026-12-08
 
@@ -225,3 +225,27 @@ Commands: `uv lock --check --project spikes` resolved 247 packages. `uv sync --l
 Open issues: No mandatory Phase 0 check is blocked. Fixture size, source-specific reader behavior, and the AG-UI workflow boundary are documented above.
 
 Needs owner: None. Phase 1 has not started.
+
+## Phase 1, step 1, 2026-12-08
+
+State: blocked at the default Compose port.
+
+Commands:
+
+| Command | Result |
+| --- | --- |
+| `uv lock`, `uv sync --locked` | Exit 0. Resolved 206 packages and installed 174 on CPython 3.12.16 with uv 0.13.8. The first arm64 Playwright wheel download was slow and retried by uv. |
+| `pnpm --dir frontend install --frozen-lockfile` | Exit 0 on Node 22.14.0 and pnpm 10.6.4. |
+| `uv run --locked python -W ignore::DeprecationWarning -m unittest discover -s tests -p test_phase_zero.py` | Exit 0, 6 tests. Existing fixture tests remain runnable from the root environment. |
+| `git check-ignore .env data/app.db data/original/probe data/parsed/probe` | Exit 0, four paths ignored. Startup created the two storage directories. |
+| `git config core.hooksPath .githooks` and `git hook run pre-commit` | Exit 0. The initial hook ran 18 unittests. |
+| `docker compose config --services` and `docker compose config --format json` | Exit 0. Qdrant is the only service. The resolved configuration pins 1.20.3, binds 127.0.0.1:6333 and mounts the named volume at /qdrant/storage. |
+| `docker compose up -d qdrant` | Exit 1. Another project binds 127.0.0.1:6333. |
+| `docker compose -f docker-compose.yaml -f /tmp/knowledge-workspace-compose.bjQwwb up -d qdrant` | Exit 0 using a temporary override with published port 16333. The matching `docker compose ... port qdrant 6333` returned `127.0.0.1:16333`. |
+| `curl -fsS -o /dev/null -w '%{http_code}' http://127.0.0.1:16333/readyz` | Exit 0, HTTP 200 from this project's container. `docker inspect knowledge-workspace-qdrant-1` confirmed the pinned image and named volume mount. |
+
+Decisions made: The tracked `.githooks/` directory makes the hook reproducible on clone. README records activation and local startup. The root environment includes Phase 0 fixture dependencies in its dev group. The Compose override kept the other project's container available.
+
+Open issues: The default port bind needs a free 6333. The checked-in port remains 6333. uv reported the inherited Hugging Face extra warning, and pnpm skipped the optional Scarf install script.
+
+Needs owner: None for the other checks.

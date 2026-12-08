@@ -1,0 +1,34 @@
+{
+  "name": "knowledge-workspace-frontend",
+  "private": true,
+  "packageManager": "pnpm@10.6.4",
+  "scripts": {
+    "dev": "COPILOTKIT_TELEMETRY_DISABLED=true next dev --hostname 127.0.0.1",
+    "build": "COPILOTKIT_TELEMETRY_DISABLED=true next build",
+    "lint": "eslint .",
+    "start": "COPILOTKIT_TELEMETRY_DISABLED=true next start --hostname 127.0.0.1"
+  },
+  "dependencies": {
+    "@ag-ui/client": "1.0.5",
+    "@ag-ui/llamaindex": "0.3.0",
+    "@copilotkit/react-core": "1.91.0",
+    "@copilotkit/runtime": "1.91.0",
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "3.25.76",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "tailwind-merge": "3.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "22",
+    "@types/react": "19",
+    "@types/react-dom": "19",
+    "typescript": "6.0.3",
+    "@tailwindcss/postcss": "4.3.5",
+    "tailwindcss": "4.3.5",
+    "eslint": "9.39.4",
+    "eslint-config-next": "16.5.1"
+  }
+}
