@@ -3,6 +3,13 @@ import re
 from urllib.parse import quote, urlencode
 
 
+def is_version_clarification(raw):
+    try:
+        return json.loads(raw) == {"clarification": "document_version"}
+    except ValueError:
+        return False
+
+
 def answer_object(raw):
     source = raw.strip()
     decoder = json.JSONDecoder()

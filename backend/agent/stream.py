@@ -23,9 +23,9 @@ from llama_index.core.agent.workflow import AgentOutput, AgentStream, ToolCall, 
 from llama_index.core.workflow.errors import WorkflowTimeoutError
 from llama_index.protocols.ag_ui.utils import ag_ui_message_to_llama_index_message
 
-from backend.agent.citations import validated_answer
+from backend.agent.citations import is_version_clarification, validated_answer
 from backend.agent.factory import create_agent
-from backend.agent.prompts import evidence_gap
+from backend.agent.prompts import evidence_gap, version_clarification
 from backend.agent.records import RunRecord
 from backend.agent.tools import RunTools
 from backend.retrieval.scope import RetrievalError, snapshot
@@ -64,15 +64,19 @@ def run_scope(payload):
     if forwarded is not None and not isinstance(forwarded, dict):
         raise RetrievalError("Invalid retrieval scope.")
     raw = (forwarded or {}).get("retrievalScope", {})
-    if not isinstance(raw, dict) or raw.keys() - {"kbId", "historyVersionIds"}:
+    if not isinstance(raw, dict) or raw.keys() - {"kbId", "documentIds", "productIds"}:
         raise RetrievalError("Invalid retrieval scope.")
     kb_id = raw.get("kbId", "default")
-    history = raw.get("historyVersionIds", [])
-    if (not isinstance(kb_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", kb_id)
-            or not isinstance(history, list) or len(history) > 100
-            or any(not isinstance(item, str) or len(item) > 128 for item in history)):
+    if not isinstance(kb_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", kb_id):
         raise RetrievalError("Invalid retrieval scope.")
-    return kb_id, history
+    for key in ("documentIds", "productIds"):
+        if key not in raw:
+            continue
+        ids = raw[key]
+        if (not isinstance(ids, list) or len(ids) > 100
+                or any(not isinstance(item, str) or not 1 <= len(item) <= 128 for item in ids)):
+            raise RetrievalError("Invalid retrieval scope.")
+    return kb_id, raw.get("documentIds"), raw.get("productIds")
 
 
 def record_usage(raw, record, usage):
@@ -112,8 +116,8 @@ async def run_events(payload, settings, client, tracing, database, indexes):
         question = user.content or ""
         if not question.strip():
             raise RetrievalError("A run needs a user question.")
-        kb_id, history_ids = run_scope(payload)
-        scope = snapshot(database, kb_id, history_ids)
+        kb_id, document_ids, product_ids = run_scope(payload)
+        scope = snapshot(database, kb_id, document_ids=document_ids, product_ids=product_ids)
         record = RunRecord.start(database, kb_id, payload.thread_id, settings.model_name)
         if tracing:
             observation = tracing.start_observation(name="workspace.chat")
@@ -148,6 +152,8 @@ async def run_events(payload, settings, client, tracing, database, indexes):
                 await handler
                 if not raw_answer.strip():
                     error = error_event("empty_answer", 502, request_id, "The chat provider returned an empty answer.")
+                elif is_version_clarification(raw_answer):
+                    answer = version_clarification(question)
                 else:
                     answer, citations = validated_answer(raw_answer, tools.evidence, kb_id, evidence_gap(question))
     except RetrievalError as exc:

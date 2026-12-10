@@ -554,4 +554,40 @@ Decisions made. The fresh verification KB had no product registry rows. The firs
 
 Commands: `uv run --locked python -m unittest discover -s tests` exited 0 with 41 tests. `pnpm --dir frontend lint` exited 0. The source and citation assertions in `uv run --locked python "$compare_dir/verify_result.py" "$compare_dir"` exited 0. The persisted comparison record `3afce940b32f4da2ae98f849a5b54e1a` used `deepseek/deepseek-v4.1-flash-1017`, recorded eight calls, 13,552 ms and 31,108 total provider tokens. Browser and database evidence is in `/tmp/knowledge-workspace-phase3-compare.qHXri2/`. The temporary servers stopped, the test Qdrant collection and alias were removed, and Qdrant readiness returned HTTP 200.
 
-All mandatory Phase 3 acceptance criteria passed.
+All mandatory acceptance criteria for the original Phase 3 implementation passed. The version retrieval revision below has its own acceptance checks.
+
+## Phase 3 version retrieval revision, planning, 2026-12-10
+
+State: done. The revision was implemented and verified in the follow-up below.
+
+The revised policy gives each run access to all successfully indexed file versions within its KB, document and product scope. Retrieval defaults to the active versions captured at run start. Copilot will discover eligible history through `list_documents(include_versions=True)` and select it explicitly through the existing tools when a question calls for it. The default workspace will support this without a URL parameter. [Revised requirements](phases/phase-3-agentic-retrieval.md) · [Revision checklist](plans/phase-3.md#version-retrieval-revision)
+
+Source review confirmed that the current implementation gates history on document-version status and URL-supplied IDs. The rebuild already indexes both active and archived versions from stored Markdown and records their ready membership in the candidate collection before committing the active index pointer. The plan adds that membership check to the scope snapshot and tests archived retrieval after a completed rebuild and collection switch.
+
+At planning, `uv run --locked python -m unittest discover -s tests` exited 0 with 41 tests under the original policy. The prior Playwright comparison used explicit history opt-in.
+
+## Phase 3 version retrieval revision, implementation, 2026-12-10
+
+State: done.
+
+The run snapshots all eligible versions with ready membership in the captured production index and holds the active pointers separately. Default search and reads select the active pointers. The model can discover earlier files through `list_documents(include_versions=True)` and then select their IDs inside the same snapshot. Run-level document and product inputs can narrow eligibility. Copilot sends a normal run from `/workspace`. Citation verification still uses current-run evidence, and a narrowly typed clarification renders a localized question when needed.
+
+Commands. `uv run --locked python -m unittest discover -s tests` exited 0 with 45 tests. `pnpm --dir frontend lint` and `pnpm --dir frontend build` exited 0. The build printed the existing CopilotKit notice about the caller identity required by its thread-management endpoints. The revised same-conversation test used the existing workspace chat and persisted messages.
+
+Playwright MCP used the previous verification's original DJI PDFs, confirmed byte-for-byte on retrieval, under document `a757eacc917d43ee95a5127e91cf069f`. The active version was `1c3e0440151d4226b2131a0b2bdf13e3` (v2) and the archived version was `a757eacc917d43ee95a5127e91cf069f` (v1). All accepted browser runs used `/workspace` without a query string. The two version-specific links returned HTTP 200 and the expected canonical Markdown headers. [Official v1 PDF](https://dl.djicdn.com/downloads/DJI_Matrice_4_Series/20250828/DJI_Matrice_4_Series_Release_Notes_CN.pdf) · [Official v2 PDF](https://dl.djicdn.com/downloads/DJI_Matrice_4_Series/20260507/DJI_Matrice_4_Series_Release_Notes_CN.pdf)
+
+| Revised acceptance check | Status | Evidence |
+| --- | --- | --- |
+| Active-only defaults | PASS | Offline tools with omitted versions selected only active records in all search modes and direct reads. An ordinary live question retrieved and cited v2 only. |
+| Natural-language history and explicit authorized retrieval | PASS | The archived file was discovered by label and retrieved through version-scoped reads and keyword search. |
+| Comparison without URL parameters | PASS | Persisted run `262d6b52c62f4f80bed2eda5461a6b2a` used `list_products → list_documents → get_document_outline` and `read_section` for both versions. Both release dates and all seven values per file matched the PDFs. C1 and C2 cited the corresponding version's page 1 section and Markdown lines `[9, 43)`. |
+| Unauthorized, failed or unavailable versions | PASS | Fixtures rejected foreign KB, unknown, failed, processing and unindexed versions and missing Markdown. Empty filters returned no matches. |
+| KB, document and product isolation | PASS | Fixed filters restricted discovery, search and direct reads even when an archived version had different product tags from the active version. Neighbor expansion stayed within the originating version. |
+| Snapshot after promotion and collection switch | PASS | An existing scope retained its active pointer, eligible versions and collection. A fresh scope saw the promoted version and new collection. A simulated SQLite publication failure restored the prior alias and preserved both versions. Retrying that rebuild completed. |
+| Historical retrieval after rebuild | PASS | Job `69c69dd85be54891923bf0c9c83913dc` reached Ready. SQLite and the alias moved to config `be225bb2caec5e29bef61cd5c7e6ede0`, with exact Qdrant counts of 39 v1 and 64 v2 chunks. Active and archived statuses and all four source files were preserved. Live run `6116fa4b99024312905015e8f13ff2f1` cited rebuilt v1 page 1 node `99dc2ff8-5c4a-52dc-b7cd-3740d206b236`. |
+| Citation provenance and same-conversation follow-up | PASS | Runs `0d0ec8c33f0c400985c5edaf9c8034c2` and `ac22a3d6905a41409d2c5f8b09c8c149` shared a conversation. The follow-up reread v1 and cited v2 page 6 from node `046876f4-ecdb-5aaa-bf8b-7737dc63cab7` for the repeated historical release. Offline tests rejected prior-run evidence and forged version metadata. |
+| Ambiguous version | PASS | Run `f95f70b8345e4a1b894031452e9c9800` asked the user to clarify the file version or release record, with an empty citation list. |
+
+The first active-only browser attempt returned a sanitized chat error. A fresh run succeeded. A combined comparison and historical lookup reached the ten-call budget after finding the correct evidence. The comparison and historical follow-up passed as separate turns with the existing budget. The final comparison also corrected an extra, miscounted summary in an earlier answer whose table values matched.
+
+The browser captures, persisted run records and passing `ingest.py`, `reindex.py` and `verify.py` commands are under `/tmp/knowledge-workspace-phase3-revision.ZCnioA/`. The test collections, alias and temporary servers were removed from service. Project Qdrant readiness returned HTTP 200.

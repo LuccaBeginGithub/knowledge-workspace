@@ -15,11 +15,12 @@ from backend.config import load_settings
 from backend.ingestion import jobs
 from backend.ingestion.chunks import build_chunks
 from backend.ingestion.fetch import fetch_url, resolve_public
-from backend.ingestion.indexes import Indexes
+from backend.ingestion.indexes import Indexes, point_filter
 from backend.ingestion.jobs import IngestionError
 from backend.ingestion.products import extract_product_metadata
 from backend.ingestion.readers import rapidocr_languages
 from backend.main import create_app
+from backend.retrieval.scope import snapshot
 from backend.storage.database import connect, initialize
 from backend.storage.files import atomic_write, contained, original_path
 
@@ -122,19 +123,46 @@ class IngestionTests(unittest.TestCase):
             self.assertEqual(job["state"], "Ready", job)
 
     def test_reindex_uses_existing_files_and_delete_retries(self):
-        item = self.upload("guide.md", b"# Guide\n\nKnown fact.")
-        doc = item["document_id"]
-        before = self.client.get(f"/documents/{doc}/chunks").json()[0]
-        files_before = sorted(path.relative_to(self.settings.data_dir) for path in self.settings.data_dir.rglob("*")
-                              if path.suffix in {".md"})
-        rebuilt = self.wait(self.client.post("/indexes/reindex", json={"chunk_size": 512}))
+        v1 = self.upload("guide.md", b"# Guide\n\nOlder fact.")
+        doc = v1["document_id"]
+        v2 = self.upload("guide.md", b"# Guide\n\nKnown fact.", doc_id=doc, version="v2")
+        version_ids = [v1["version_id"], v2["version_id"]]
+        database = self.app.state.database
+        previous = snapshot(database, "default")
+
+        def chunks():
+            return {version: self.client.get(f"/documents/{doc}/chunks", params={"version_id": version}).json()
+                    for version in version_ids}
+
+        before = chunks()
+        files_before = {path: path.read_bytes() for path in self.settings.data_dir.rglob("*.md")}
+        with patch("backend.ingestion.pipeline.indexed_version", side_effect=RuntimeError("fixture publication failure")):
+            failed = self.wait(self.client.post("/indexes/reindex", json={"chunk_size": 512}))
+        self.assertEqual(failed["state"], "Failed")
+        self.assertEqual(snapshot(database, "default").index, previous.index)
+        self.assertEqual(self.qdrant.get_aliases().aliases[0].collection_name, previous.index["collection_name"])
+        self.assertEqual(chunks(), before)
+
+        rebuilt = self.wait(self.client.post(f"/jobs/{failed['job_id']}/retry"))
         self.assertEqual(rebuilt["state"], "Ready", rebuilt)
-        after = self.client.get(f"/documents/{doc}/chunks").json()[0]
-        self.assertNotEqual(after["id"], before["id"])
-        self.assertEqual(after["text"], before["text"])
-        files_after = sorted(path.relative_to(self.settings.data_dir) for path in self.settings.data_dir.rglob("*")
-                             if path.suffix in {".md"})
-        self.assertEqual(files_before, files_after)
+        current = snapshot(database, "default")
+        collection = current.index["collection_name"]
+        self.assertNotEqual(collection, previous.index["collection_name"])
+        self.assertEqual(self.qdrant.get_aliases().aliases[0].collection_name, collection)
+        self.assertEqual(current.active, previous.active)
+        self.assertEqual({key: row["status"] for key, row in current.versions.items()},
+                         dict(zip(version_ids, ("archived", "ready"), strict=True)))
+        after = chunks()
+        with connect(database) as db:
+            counts = dict(db.execute("SELECT version_id,chunk_count FROM index_versions "
+                                     "WHERE index_config_id=? AND status='ready'", (current.index["index_config_id"],)))
+        self.assertEqual(set(counts), set(version_ids))
+        for version in version_ids:
+            self.assertNotEqual(after[version][0]["id"], before[version][0]["id"])
+            self.assertEqual(after[version][0]["text"], before[version][0]["text"])
+            self.assertEqual(counts[version], self.qdrant.count(
+                collection, count_filter=point_filter("default", doc, version), exact=True).count)
+        self.assertEqual(files_before, {path: path.read_bytes() for path in self.settings.data_dir.rglob("*.md")})
         with patch.object(self.qdrant, "delete", side_effect=RuntimeError("private details")):
             failed = self.wait(self.client.delete(f"/documents/{doc}"))
         self.assertEqual(failed["state"], "Failed")
@@ -143,7 +171,7 @@ class IngestionTests(unittest.TestCase):
         self.assertEqual(done["state"], "Ready", done)
         self.assertEqual(self.client.get("/documents").json(), [])
         self.assertEqual(sum(self.qdrant.count(c.name).count for c in self.qdrant.get_collections().collections), 0)
-        self.assertTrue(all(not (self.settings.data_dir / path).exists() for path in files_before))
+        self.assertTrue(all(not path.exists() for path in files_before))
 
     def test_registry_and_preprocessing_rebuild_trigger(self):
         item = self.client.post("/products", json={"name": "Matrice 4", "aliases": ["M4"]}).json()

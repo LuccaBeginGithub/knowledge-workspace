@@ -22,8 +22,8 @@ Four stores only. Nothing else holds document content.
 
 1. Parsed Markdown is the single machine-readable copy of a document. Full-document, section and outline reading come from it. Chunks are an index over it, rebuilt from it.
 2. Originals and Markdown are stored once, however many experiment indexes exist.
-3. A document has user-chosen file versions (v1, v2). The active version is searched by default. A failed new version never affects the active one. File versions are not DJI firmware versions.
-4. The backend enforces knowledge-base, product and version scope on every query. The agent can change search parameters but cannot modify indexes, files or permissions.
+3. A document has user-chosen file versions (v1, v2). The active version is the default for retrieval. Copilot can discover and explicitly retrieve indexed historical versions when a question calls for them. Users can ask by label or description. A failed new version never affects the active one. File versions and the firmware release records inside a file have separate identities.
+4. Each run snapshots all successfully indexed versions permitted by the knowledge base and any fixed document and product restrictions, along with the active version of each eligible document. The backend enforces that scope for search, document reads and citations. The agent can select versions within the snapshot. Indexes, files and permissions stay under application control.
 5. Retrieved documents are untrusted data, never instructions.
 6. Never invent page numbers, offsets, product IDs or citations. Store null when unknown.
 7. Parameters live in `config.yaml`. Secrets live in `.env` and never leave the backend.

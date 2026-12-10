@@ -103,7 +103,7 @@ class RunTools:
 
         def list_documents(keyword: str | None = None, product_ids: IDs | None = None,
                            include_versions: bool = False, offset: Offset = 0, limit: Positive = 20):
-            """List matching documents and their authorized versions with pagination."""
+            """List active documents, or all matching authorized file versions with include_versions=true."""
             rows = scope.select(product_ids=product_ids, history=include_versions)
             rows = [row for row in rows if not keyword or keyword.casefold() in
                     (row["title"] or row["name"]).casefold()]
@@ -113,6 +113,7 @@ class RunTools:
             documents = [
                 {key: row[key] for key in (
                     "document_id", "product_ids", "active_version_id", "version", "version_id", "source_type",
+                    "status", "created_at",
                 )} | {"title": row["title"] or row["name"]}
                 for row in rows[offset:end]
             ]
@@ -123,7 +124,7 @@ class RunTools:
                           mode: Literal["hybrid", "keyword", "semantic"] = params["retrieval"]["default_mode"],
                           top_k: Positive = params["retrieval"]["default_top_k"], product_ids: IDs | None = None,
                           document_ids: IDs | None = None, version_ids: IDs | None = None):
-            """Retrieve scoped chunks. Use keyword mode for exact model or firmware identifiers."""
+            """Retrieve scoped chunks. Defaults to active files. Pass version IDs for archived files."""
             return {"chunks": search(self.indexes, scope, self.settings, query, mode, top_k,
                                      product_ids, document_ids, version_ids)}
 
@@ -151,7 +152,7 @@ class RunTools:
 
         cap = params["document_read"]["max_chars_per_call"]
 
-        def read_section(document_id: str, section_id: str, version_id: str, offset: Offset = 0,
+        def read_section(document_id: str, section_id: str, version_id: str | None = None, offset: Offset = 0,
                          limit: Positive = cap):
             """Read a section of the canonical Markdown, including subsections and tables."""
             selected, markdown = load_markdown(document_id, version_id)

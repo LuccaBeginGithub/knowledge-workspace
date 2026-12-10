@@ -77,10 +77,7 @@ function Chat() {
     agent.setMessages(messages);
     setMessages(messages);
     try {
-      const historyVersionIds = new URLSearchParams(window.location.search).getAll("historyVersionId");
-      await copilotkit.runAgent({
-        agent, forwardedProps: historyVersionIds.length ? { retrievalScope: { historyVersionIds } } : undefined,
-      });
+      await copilotkit.runAgent({ agent });
     } catch {
       setError((current) => current || "The chat connection failed. Try again.");
     } finally {

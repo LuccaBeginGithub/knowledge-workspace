@@ -4,6 +4,8 @@ Deliver seven read-only retrieval tools in the existing Copilot. Each run fixes 
 
 Run commands from the project root. Check off observed results and record commands, counts, tool paths and failures in STATUS before each step commit. Keep unit fixtures network-free and use disposable `test_` collections for integration checks. [Prior results](../STATUS.md)
 
+Steps 1–7 record the original Phase 3 implementation and acceptance. The [version retrieval revision](#version-retrieval-revision) supersedes the original history opt-in policy.
+
 ## 1. Resolve scope at run start
 
 - [x] Take one SQLite snapshot of the authorized knowledge base, active index config and physical collection, and authorized document/version pairs. The default includes the active versions in that snapshot. Explicit history access must come from the user's run request and be checked by the backend. Tool arguments may narrow it only. Test version promotion and an alias switch during the run. Every tool must keep the original scope and reject or report an unavailable original artifact if a concurrent deletion removes it.
@@ -54,3 +56,47 @@ Run commands from the project root. Check off observed results and record comman
 - **Read boundaries and usage.** Use character offsets for pagination and line ranges for citations. If one paragraph or row exceeds the permitted read size, return a structured limit error with the available detail, and document the fixture before considering a different boundary. Store unknown source locations and unavailable provider usage as null.
 - **Live inputs.** Copilot acceptance requires authorized DJI documents, a genuine pair of file versions for comparison and configured OpenRouter access. Phase 2's modified test PDF verifies version activation only. Missing live inputs block the corresponding manual check. The local persisted run record covers observability when Langfuse is unconfigured.
 - **Scope.** The seven tools and citation records use the existing Copilot surface. Retrieval Lab, experiments, reranking, automatic expansion and the full workspace viewer are outside this phase.
+
+## Version retrieval revision
+
+Replace the run-level history opt-in with automatic discovery of eligible file versions. Keep default retrieval active-only. Use the same seven tools, FunctionAgent, SQLite, canonical Markdown, Qdrant and Copilot transport.
+
+### 1. Separate authorization from default version selection
+
+Affects `backend/retrieval/scope.py` (`snapshot`, `RunScope`), `backend/agent/stream.py` (`run_scope`, `run_events`) and the scope fixtures in `tests/test_retrieval.py` and `tests/test_agent.py`.
+
+- [x] Use the active production config and `index_versions.status='ready'` in the same SQLite read transaction as the document pointers. The authorized set contains the selected KB's `ready` and `archived` version rows with ready membership in that exact index. The active subset comes from `documents.active_version_id`. Leave a document without a default for the run if its active version is outside the authorized set. Test missing active index, missing membership, membership in a different collection, failed and processing rows, and foreign KB rows.
+- [x] Apply fixed document and product restrictions during snapshot creation. The run API currently accepts `kbId`, and the tools accept per-call document and product filters. Accept optional `documentIds` and `productIds` in the existing run scope input as validated narrowing filters, using version-level product associations and the existing family rules. The default workspace uses the selected KB without extra restrictions. Verify that invalid IDs or an empty intersection cannot widen eligibility and that a version with different product tags from its active sibling is evaluated on its own tags.
+- [x] Prove that a run retains its eligible version set, active pointers and physical collection after version promotion or an alias switch. Use a new snapshot to verify the new active pointer and collection. An artifact removed during a run must return a readable unavailable result for the captured version.
+
+### 2. Use the same selectors across all seven tools
+
+Affects `backend/agent/tools.py` (`RunTools.functions`, `load_markdown`) and `backend/retrieval/search.py` (`search`, `scope_filter`, `expand`).
+
+- [x] Keep `list_documents()` active-only by default. With `include_versions=True`, return stable, paginated rows for authorized versions with the existing document and version IDs plus status and creation time. Test matched active and archived rows, duplicate labels across different documents, and exclusion of failed, unindexed and out-of-scope rows. Keep page sizes bounded.
+- [x] Use active versions for unspecified searches and Markdown reads. Let an explicit authorized ID select an archived version in all three search modes and in outline, section and full-document reads. Let `read_section` omit the version for active reads and require the section ID to belong to the resolved version. Check identical version filters for semantic, keyword and both hybrid branches, and no data or query on an empty intersection. Verify short errors for foreign, failed, missing and unauthorized versions and for a missing canonical artifact.
+- [x] Keep `expand_context` within the origin's KB, index, document and version. Test a historical origin and its neighbors, rejection of an out-of-scope origin, and same-document chunks from a different version at each boundary.
+
+### 3. Update the agent, citations and existing Copilot
+
+Affects `backend/agent/prompts.py`, answer handling in `backend/agent/stream.py` and `backend/agent/citations.py`, `frontend/components/copilot.tsx`, and the mock provider in `tests/fixtures/openrouter.py`.
+
+- [x] Instruct the existing agent to use active versions for ordinary questions, discover historical versions when relevant, and explicitly select the matching versions. Distinguish file labels, ingestion timestamps and release dates inside a document. Cite each factual claim from the matching version and ask for clarification when the intended version is ambiguous. Exercise both languages and preserve existing call, time and evidence limits.
+- [x] Support a narrowly typed clarification response rendered as an application-owned question in the user's language. The current validator sends every answer without a verified citation to the generic evidence-gap message. Test that clarification survives that boundary and that arbitrary uncited claims and invalid citations still fail validation.
+- [x] Remove URL-driven history opt-in in `Chat.send` and the corresponding run-scope allowlist. Keep explicit version selection in tool arguments. Use the existing Copilot flow and AG-UI events. Verify that the default workspace sends a normal run request and allows the agent to discover and select history.
+- [x] Test current-run citations from historical chunks and canonical reads, including identical excerpts that occur in two versions. Check the cited document and version, page range, Markdown section and line range or chunk ID, and link. Reject a forged citation that assigns historical evidence to the active version. In a follow-up run, require fresh evidence even when the previous answer is available from `RunRecord.history()`.
+
+### 4. Verify index continuity and live acceptance
+
+Verify `backend/ingestion/pipeline.py` (`Pipeline.ingest`, `Pipeline.reindex`, `indexed_version`, `queue_preprocessing_rebuilds`) and `backend/ingestion/indexes.py` (`active_index`, `Indexes.publish_alias`). Keep the current rebuild path if it passes the checks.
+
+- [x] In `tests/test_ingestion.py`, ingest two versions and exercise the existing reindex route through Ready. Check both version memberships and Qdrant counts in the new collection, stable original and Markdown hashes, and unchanged active and archived statuses. Force a candidate failure and verify the prior collection and active pointer remain usable, then retry and verify the rebuild completes. Preserve the existing failed-version promotion and preprocessing-triggered rebuild regressions.
+- [x] In Playwright, upload the [2025-08-28 PDF](https://dl.djicdn.com/downloads/DJI_Matrice_4_Series/20250828/DJI_Matrice_4_Series_Release_Notes_CN.pdf) and the [2026-05-07 PDF](https://dl.djicdn.com/downloads/DJI_Matrice_4_Series/20260507/DJI_Matrice_4_Series_Release_Notes_CN.pdf) unchanged as v1 and v2 of the same document. From plain `/workspace`, verify an ordinary active-only question, an explicit request for the old file by label, a natural-language comparison, an ambiguous version question and a follow-up historical question in the same thread. Use the actual tool calls and evidence to verify the chosen versions. Keep internal IDs and expected answers out of the user questions.
+- [x] Check all seven fields against both first pages. Confirm the v2 page 6 release entry retains its v2 provenance and that a claim about v1 itself cites v1. Verify the persisted citations and browser source links. Trigger a rebuild, wait for Ready, verify the alias and SQLite active index reference the new collection, and repeat historical retrieval through Copilot. A known fact with wrong or missing evidence follows the stop-and-report rule in the brief.
+- [x] Run `uv run --locked python -m unittest discover -s tests`, `pnpm --dir frontend lint`, `pnpm --dir frontend build` and the pre-commit checks. Record counts, run IDs, observed tool paths and the new acceptance outcomes in STATUS. Remove the disposable test collection and alias and confirm project Qdrant remains available.
+
+### Inspection findings and verification limits
+
+- Original scope builds the authorized set from active pointers and the request's history allowlist. It reads version status but does not test ready membership in the captured index. The test fixtures must now represent successful indexing explicitly.
+- Reindex already includes both `ready` and `archived` rows and writes ready membership for each version after writing and validating its chunks. It switches the production alias to the candidate and restores the old alias if SQLite publication fails. The live rebuild and archived-version retrieval passed with the existing path.
+- The prior live comparison verified the genuine PDFs with an explicit URL opt-in. The revised checks passed in the default workspace with the configured provider.
