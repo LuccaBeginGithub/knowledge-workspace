@@ -8,10 +8,11 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from backend.ingestion import jobs
-from backend.ingestion.indexes import active_index, desired_index
+from backend.ingestion.indexes import CHUNK_OVERLAPS, CHUNK_SIZES, active_index, desired_index
 from backend.ingestion.jobs import IngestionError
 from backend.storage.database import connect
-from backend.storage.files import BLOCK_SIZE, FILE_TYPES, VERSION, atomic_write, contained, stage_path
+from backend.storage.files import BLOCK_SIZE, FILE_TYPES, VERSION, atomic_write, stage_path
+from backend.storage.views import artifact
 
 router = APIRouter()
 KB = Annotated[str, Query(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
@@ -122,6 +123,13 @@ def get_job(request: Request, job_id: str, kb_id: KB = "default"):
     return job
 
 
+@router.get("/jobs")
+def list_jobs(request: Request, kb_id: KB = "default", limit: Annotated[int, Query(ge=1, le=100)] = 30):
+    with connect(request.app.state.database, read_only=True, rows=True) as connection:
+        ensure_kb(connection, kb_id)
+        return jobs.list_jobs(connection, kb_id, limit)
+
+
 @router.post("/jobs/{job_id}/retry", status_code=202)
 async def retry_job(request: Request, job_id: str, payload: RetryInput | None = None, kb_id: KB = "default"):
     settings = request.app.state.settings
@@ -144,6 +152,18 @@ async def reindex(request: Request, payload: ReindexInput | None = None, kb_id: 
     except IngestionError as error:
         raise HTTPException(422, str(error)) from None
     return submit(request, kb_id, "reindex", {"config": config})
+
+
+@router.get("/indexes/production")
+def production_index(request: Request, kb_id: KB = "default"):
+    with connect(request.app.state.database, read_only=True, rows=True) as connection:
+        ensure_kb(connection, kb_id)
+        active = active_index(connection, kb_id)
+    config = active if active is not None else desired_index(request.app.state.settings)
+    return {key: config[key] for key in ("chunk_size", "chunk_overlap", "embedding_model")} | {
+        "index_config_id": active["index_config_id"] if active is not None else None,
+        "chunk_sizes": CHUNK_SIZES, "chunk_overlaps": CHUNK_OVERLAPS,
+    }
 
 
 @router.get("/documents")
@@ -179,20 +199,26 @@ def versions(request: Request, document_id: str, kb_id: KB = "default"):
     return [dict(row) for row in rows]
 
 
-def serve_file(request, kb_id, document_id, version_id, field):
+def serve_file(request, kb_id, document_id, version_id, field, *, inline=False):
     with connect(request.app.state.database, rows=True) as connection:
         version = visible_version(connection, kb_id, document_id, version_id)
-    path = contained(request.app.state.settings.data_dir, version[field])
-    if not path.is_file():
-        raise HTTPException(404, "Stored document file is missing")
+    try:
+        path = artifact(request.app.state.settings.data_dir, version, field)
+    except (OSError, ValueError):
+        raise HTTPException(404, "Stored document file is missing") from None
     if field == "markdown_path":
         return FileResponse(path, media_type="text/markdown", headers={"X-Content-Type-Options": "nosniff"})
-    return FileResponse(path, filename=version["filename"], media_type="application/octet-stream")
+    is_pdf = path.suffix.lower() == ".pdf"
+    return FileResponse(path, filename=version["filename"],
+                        media_type="application/pdf" if is_pdf else "application/octet-stream",
+                        content_disposition_type="inline" if is_pdf and inline else "attachment",
+                        headers={"X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/documents/{document_id}/original")
-def original(request: Request, document_id: str, version_id: str | None = None, kb_id: KB = "default"):
-    return serve_file(request, kb_id, document_id, version_id, "original_path")
+def original(request: Request, document_id: str, version_id: str | None = None, kb_id: KB = "default",
+             inline: bool = False):
+    return serve_file(request, kb_id, document_id, version_id, "original_path", inline=inline)
 
 
 @router.get("/documents/{document_id}/parsed")

@@ -29,8 +29,12 @@ class RunRecord:
 
     def history(self):
         with connect(self.database, read_only=True) as db:
-            rows = db.execute("SELECT role,content FROM messages WHERE conversation_id=? AND error IS NULL "
-                              "AND role IN ('user','assistant') ORDER BY rowid", (self.conversation_id,)).fetchall()
+            rows = db.execute(
+                "SELECT role,content FROM (SELECT rowid,role,content,error,lead(error) OVER (ORDER BY rowid) AS next_error "
+                "FROM messages WHERE conversation_id=? AND role IN ('user','assistant')) "
+                "WHERE error IS NULL AND (role='assistant' OR next_error IS NULL) ORDER BY rowid",
+                (self.conversation_id,),
+            ).fetchall()
         return [ChatMessage(role=role, content=content) for role, content in rows if content]
 
     def finish(self, question, answer, calls, citations, latency_ms, usage, error):

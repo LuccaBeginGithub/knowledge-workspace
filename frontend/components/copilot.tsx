@@ -1,147 +1,271 @@
 "use client";
 
 import { CopilotKitProvider, useAgent, useCopilotKit } from "@copilotkit/react-core/v2";
-import { useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { agentId } from "../lib/runtime";
+import { api, apiUrl, errorText, kbId, useResource, type Activity, type Citation, type Target } from "../lib/workspace";
 import { Button } from "./ui/button";
+import { ReadError } from "./workspace-controls";
 
+type Props = {
+  target: Target | null;
+  selectedText: string;
+  onNavigate: (target: Target) => void;
+  onCitation: (citation: Citation, section?: boolean) => void;
+};
+type Conversation = { thread_id: string; title: string | null };
+type Saved = {
+  message_id: string; role: "user" | "assistant"; content: string | null; error: string | null;
+  citations: Citation[]; tool_calls: Activity[];
+};
 type Availability = "loading" | "ready" | "disabled" | "error";
 
-type Citation = { citation_id: string; status: string; link: string | null };
+const savedThreadKey = "workspace-conversation";
+const views: Target["tab"][] = ["Original", "Markdown", "Chunks", "Versions"];
 
 function readCitations(value: unknown): Citation[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((entry) => {
-    if (!entry || typeof entry.citation_id !== "string" || !/^C\d+$/.test(entry.citation_id)) return [];
-    const link = entry.status === "verified" && typeof entry.link === "string" && entry.link.startsWith("/api/source/")
-      ? entry.link : null;
-    return [{ citation_id: entry.citation_id, status: entry.status, link }];
-  });
+  return value.filter((entry): entry is Citation => entry && typeof entry.citation_id === "string" && /^C\d+$/.test(entry.citation_id));
 }
 
-function Chat() {
-  const { agent, isReady } = useAgent({ agentId });
+function verified(citation: Citation | undefined): citation is Citation & {link: string} {
+  return Boolean(citation?.status === "verified" && citation.link?.startsWith("/api/source/")
+    && citation.document_id && citation.version_id);
+}
+
+function Answer({ content, citations, onCitation }: {
+  content: string; citations?: Citation[]; onCitation: Props["onCitation"];
+}) {
+  return <div className="assistant-message"><p>{content.split(/(\[C\d+\])/).map((part, index) => {
+    if (!/^\[C\d+\]$/.test(part) || !citations) return <Fragment key={index}>{part}</Fragment>;
+    const citation = citations.find(item => `[${item.citation_id}]` === part);
+    if (!verified(citation)) return <span key={index} className="citation-unsupported" title="Unsupported citation">
+      {part}<span className="citation-warning"> Unsupported citation</span>
+    </span>;
+    return <a key={index} className="citation" href={citation.link} onClick={event => {
+      event.preventDefault();
+      onCitation(citation);
+    }}>{part}</a>;
+  })}</p>
+  {citations?.filter(citation => verified(citation) && citation.page_start && citation.section_id).map(citation =>
+    <button type="button" className="text-action" key={citation.citation_id} onClick={() => onCitation(citation, true)}>
+      Open cited section [{citation.citation_id}]
+    </button>)}</div>;
+}
+
+function activityList(activity: Record<string, Activity>) {
+  return <details className="agent-activity">
+    <summary>Agent activity {Object.keys(activity).length > 0 && `(${Object.keys(activity).length})`}</summary>
+    {Object.keys(activity).length === 0 && <p className="muted">No tool calls yet.</p>}
+    {Object.entries(activity).map(([id, item]) =>
+      <div className="tool-call" key={id}>
+        <div className="inline-between"><strong>{item.name}</strong>
+          {item.latency_ms !== undefined && <span>{item.latency_ms} ms</span>}</div>
+        <code>{JSON.stringify(item.arguments)}</code>
+        <span>{item.summary ?? (item.result_chars !== undefined ? `${item.result_chars} characters` : "Running…")}</span>
+      </div>)}
+  </details>;
+}
+
+function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, onThread }: Props & {
+  thread: string; restore: boolean; onThread: (id: string) => void;
+}) {
+  const { agent, isReady } = useAgent({ agentId: `workspace-${thread}`, runtimeAgentId: agentId, threadId: thread });
   const { copilotkit } = useCopilotKit();
+  const list = useResource<Conversation[]>(apiUrl("conversations"));
   const [availability, setAvailability] = useState<Availability>("loading");
   const [attempt, setAttempt] = useState(0);
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
+  const [load, setLoad] = useState<{ id: string; pending?: boolean; error?: string }>({ id: thread, pending: restore });
   const [running, setRunning] = useState(false);
+  const [retryQuestion, setRetryQuestion] = useState<{ id: string; content: string }>();
   const [messages, setMessages] = useState(() => agent.messages);
   const [citations, setCitations] = useState<Record<string, Citation[]>>({});
+  const [activity, setActivity] = useState<Record<string, Activity>>({});
+  const log = useRef<HTMLDivElement>(null);
+  const activeRun = useRef("");
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/health", { signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error();
-        const health = await response.json();
-        setAvailability(health.chat_configured ? "ready" : "disabled");
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setAvailability("error");
-      });
+    fetch("/api/health", { signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error();
+      const health = await response.json();
+      setAvailability(health.chat_configured ? "ready" : "disabled");
+    }).catch(() => {
+      if (!controller.signal.aborted) setAvailability("error");
+    });
     return () => controller.abort();
   }, [attempt]);
 
   useEffect(() => {
     if (!isReady) return;
     const { unsubscribe } = agent.subscribe({
-      onMessagesChanged: ({ messages }) => { setMessages([...messages]); },
-      onRunErrorEvent: ({ event }) => { setError(event.message); },
+      onMessagesChanged: ({ messages }) => setMessages([...messages]),
+      onRunStartedEvent: ({ event }) => { activeRun.current = event.runId; },
+      onRunErrorEvent: ({ event }) => setError(event.message),
+      onToolCallStartEvent: ({ event }) => setActivity(current => ({
+        ...current, [`${activeRun.current}:${event.toolCallId}`]: { name: event.toolCallName, arguments: {} },
+      })),
+      onCustomEvent: ({ event }) => {
+        if (event.name === "workspace.activity" && typeof event.value?.toolCallId === "string") {
+          const { toolCallId, ...item } = event.value;
+          setActivity(current => ({ ...current, [`${activeRun.current}:${toolCallId}`]: item as Activity }));
+        }
+        if (event.name === "workspace.navigation") {
+          const view = event.value;
+          if (view && typeof view.document_id === "string" && typeof view.version_id === "string" && views.includes(view.tab)) {
+            onNavigate(view as Target);
+          }
+        }
+      },
       onStateSnapshotEvent: ({ event }) => {
         const snapshot = event.snapshot;
         if (typeof snapshot?.citation_message_id === "string") {
           const messageId = snapshot.citation_message_id;
-          setCitations((current) => ({ ...current, [messageId]: readCitations(snapshot.citations) }));
+          setCitations(current => ({ ...current, [messageId]: readCitations(snapshot.citations) }));
         }
       },
     });
     return unsubscribe;
-  }, [agent, isReady]);
+  }, [agent, isReady, onNavigate]);
 
-  const ready = availability === "ready" && isReady;
-  const results = new Map(messages.flatMap((message) => (
-    message.role === "tool" && typeof message.content === "string"
-      ? [[message.toolCallId, message.content]] : []
-  )));
-
-  async function send(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const content = input.trim();
-    if (!ready || running || !content) return;
+  async function openThread(id: string) {
     setError("");
-    setInput("");
-    setRunning(true);
-    const messages = [...agent.messages, { id: crypto.randomUUID(), role: "user" as const, content }];
-    agent.setMessages(messages);
-    setMessages(messages);
+    setRetryQuestion(undefined);
+    setLoad({ id, pending: true });
     try {
-      await copilotkit.runAgent({ agent });
-    } catch {
-      setError((current) => current || "The chat connection failed. Try again.");
-    } finally {
-      setRunning(false);
+      const history = id ? await api<Saved[]>(`conversations/${encodeURIComponent(id)}`) : [];
+      const shown: Saved[] = [];
+      for (const item of history) {
+        if (item.role === "user" && shown.at(-1)?.error && shown.at(-2)?.content === item.content) shown.splice(-2);
+        shown.push(item);
+      }
+      const next = shown.flatMap(item => item.content
+        ? [{ id: item.message_id, role: item.role, content: item.content }] : []);
+      agent.setMessages(next);
+      setMessages(next);
+      if (id) localStorage.setItem(savedThreadKey, id);
+      else localStorage.removeItem(savedThreadKey);
+      setCitations(Object.fromEntries(shown.map(item => [item.message_id, readCitations(item.citations)])));
+      setActivity(Object.fromEntries(shown.flatMap(item => item.tool_calls.map((call, index) => [`${item.message_id}-${index}`, call]))));
+      const previous = shown.at(-2);
+      if (shown.at(-1)?.error && previous?.role === "user" && previous.content) {
+        setError("The last request failed.");
+        setRetryQuestion({ id: previous.message_id, content: previous.content });
+      }
+      setLoad({ id });
+    } catch (failure) {
+      setLoad({ id, error: errorText(failure) });
     }
   }
 
-  return (
-    <>
-      <div className="chat-content" role="log" aria-label="Copilot conversation">
-        {availability === "loading" || (availability === "ready" && !isReady)
-          ? <p role="status">Connecting to Copilot…</p> : null}
-        {availability === "disabled" ? <p>Chat is disabled. Set a model and key in the backend’s .env file.</p> : null}
-        {availability === "error" ? (
-          <div className="status-panel">
-            <p role="alert">Workspace backend unavailable.</p>
-            <Button variant="outline" onClick={() => { setAvailability("loading"); setAttempt((count) => count + 1); }}>
-              Retry
-            </Button>
-          </div>
-        ) : null}
-        {ready && messages.length === 0 ? <p>Ask a question about your documents.</p> : null}
-        {messages.map((message) => {
-          if (message.role !== "user" && message.role !== "assistant") return null;
-          const content = typeof message.content === "string"
-            ? message.content
-            : message.content?.flatMap((part) => part.type === "text" ? [part.text] : []).join("");
-          if (message.role === "user") return <p className="user-message" key={message.id}>{content}</p>;
-          return (
-            <div className="assistant-message" key={message.id}>
-              {message.toolCalls?.map((call) => (
-                <div key={call.id} className="tool-call">
-                  <strong>{call.function.name}</strong>
-                  <code>{call.function.arguments}</code>
-                  {results.has(call.id) ? <span>Result <strong>{results.get(call.id)}</strong></span> : null}
-                </div>
-              ))}
-              {content ? <p>{content}</p> : null}
-              {citations[message.id]?.length ? (
-                <ul aria-label="Citations" className="mt-2 flex flex-wrap gap-3">
-                  {citations[message.id].map((citation) => (
-                    <li key={citation.citation_id}>
-                      {citation.link ? <a className="underline" href={citation.link}>{citation.citation_id}</a>
-                        : <span>{citation.citation_id} · unsupported</span>}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </div>
-          );
-        })}
-        {running ? <p role="status">Copilot is responding…</p> : null}
-        {error ? <p className="chat-error" role="alert">{error}</p> : null}
-      </div>
-      <form className="composer" onSubmit={send}>
-        <label htmlFor="chat-input" className="sr-only">Message Copilot</label>
-        <textarea id="chat-input" value={input} onChange={(event) => setInput(event.target.value)}
-          rows={2} placeholder="Message Copilot" disabled={!ready || running} />
-        <Button type="submit" disabled={!ready || running || !input.trim()}>Send</Button>
-      </form>
-    </>
-  );
+  const initial = useRef(false);
+  useEffect(() => {
+    if (!isReady || initial.current) return;
+    initial.current = true;
+    if (restore) queueMicrotask(() => void openThread(thread));
+    // The saved thread is restored once, after the agent connects.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isReady, restore, thread]);
+
+  useEffect(() => {
+    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [messages, error]);
+
+  const ready = availability === "ready" && isReady && !load.pending;
+
+  async function run(question: { id: string; content: string }, retry = false) {
+    if (!ready || running || !question.content.trim()) return;
+    setError("");
+    setRetryQuestion(question);
+    setRunning(true);
+    setInput("");
+    localStorage.setItem(savedThreadKey, thread);
+    const failedIndex = agent.messages.findIndex(message => message.id === question.id);
+    const previous = retry && failedIndex >= 0 ? agent.messages.slice(0, failedIndex) : agent.messages;
+    const next = [...previous, { ...question, role: "user" as const }];
+    agent.setMessages(next);
+    setMessages(next);
+    try {
+      const hasDocument = Boolean(target?.version_id);
+      await copilotkit.runAgent({ agent, forwardedProps: { workspaceState: {
+        knowledge_base_id: kbId, thread_id: thread,
+        active_document_id: hasDocument ? target?.document_id : null,
+        active_version_id: target?.version_id ?? null,
+        active_page: hasDocument && target?.tab === "Original" ? target.page : null,
+        active_section_id: hasDocument && target?.tab === "Markdown" ? target.section_id : null,
+        selected_sources: target?.version_id ? [target.document_id] : [],
+        selected_text: hasDocument ? selectedText.slice(0, 2000) : "",
+      } } });
+    } catch {
+      setError(current => current || "The chat connection failed. Try again.");
+    } finally {
+      setRunning(false);
+      list.reload();
+    }
+  }
+
+  function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void run({ id: crypto.randomUUID(), content: input.trim() });
+  }
+
+  return <>
+    <div className="conversation-toolbar">
+      <label className="sr-only" htmlFor="conversation-picker">Conversation</label>
+      <select id="conversation-picker" value={thread} disabled={running || load.pending || !isReady}
+        onChange={event => onThread(event.target.value)}>
+        {!list.data?.some(chat => chat.thread_id === thread) && <option value={thread}>New conversation</option>}
+        {list.data?.map(chat => <option value={chat.thread_id} key={chat.thread_id}>{chat.title ?? "Untitled conversation"}</option>)}
+      </select>
+      <Button size="sm" variant="outline" disabled={running || load.pending || !isReady} onClick={() => onThread("")}>New chat</Button>
+    </div>
+    <div ref={log} className="chat-content" role="log" aria-label="Copilot conversation">
+      {load.pending && <p role="status">Loading conversation…</p>}
+      {load.error && <ReadError message={load.error} retry={() => void openThread(load.id)} />}
+      {availability === "ready" && list.error && <ReadError message={list.error} retry={list.reload} />}
+      {(availability === "loading" || (availability === "ready" && !isReady)) && <p role="status">Connecting to Copilot…</p>}
+      {availability === "disabled" && <p>Chat is disabled. Set a model and key in the backend’s .env file.</p>}
+      {availability === "error" && <ReadError message="Workspace backend unavailable." retry={() => {
+        setAvailability("loading");
+        setAttempt(count => count + 1);
+      }} />}
+      {ready && messages.length === 0 && <p className="muted">Ask a question about your documents.</p>}
+      {messages.map(message => {
+        if (message.role !== "user" && message.role !== "assistant") return null;
+        const content = typeof message.content === "string" ? message.content
+          : message.content?.flatMap(part => part.type === "text" ? [part.text] : []).join("");
+        if (!content) return null;
+        return message.role === "user" ? <p className="user-message" key={message.id}>{content}</p>
+          : <Answer key={message.id} content={content} citations={citations[message.id]} onCitation={onCitation} />;
+      })}
+      {running && <p role="status">Copilot is responding…</p>}
+      {error && <ReadError message={error} retry={retryQuestion && !running ? () => void run(retryQuestion, true) : undefined} />}
+    </div>
+    {activityList(activity)}
+    <form className="composer" onSubmit={send}>
+      <label htmlFor="chat-input" className="sr-only">Message Copilot</label>
+      <textarea id="chat-input" value={input} onChange={event => setInput(event.target.value)}
+        rows={2} placeholder="Message Copilot" disabled={!ready || running} />
+      <Button type="submit" disabled={!ready || running || !input.trim()}>Send</Button>
+    </form>
+  </>;
 }
 
-export function Copilot() {
-  return <CopilotKitProvider runtimeUrl="/api/copilotkit" showDevConsole={false}><Chat /></CopilotKitProvider>;
+export function Copilot(props: Props) {
+  const [session, setSession] = useState<{ id: string; restore: boolean }>();
+  useEffect(() => {
+    const saved = localStorage.getItem(savedThreadKey);
+    queueMicrotask(() => setSession({ id: saved || crypto.randomUUID(), restore: Boolean(saved) }));
+  }, []);
+  function switchThread(id: string) {
+    if (id) localStorage.setItem(savedThreadKey, id);
+    else localStorage.removeItem(savedThreadKey);
+    setSession({ id: id || crypto.randomUUID(), restore: Boolean(id) });
+  }
+  if (!session) return <p className="source-empty" role="status">Loading conversation…</p>;
+  return <CopilotKitProvider runtimeUrl="/api/copilotkit" showDevConsole={false}>
+    <Chat {...props} key={session.id} thread={session.id} restore={session.restore} onThread={switchThread} />
+  </CopilotKitProvider>;
 }

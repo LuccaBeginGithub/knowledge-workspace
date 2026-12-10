@@ -1,4 +1,4 @@
-import { backendUrl } from "../../../lib/runtime";
+import { backendUrl } from "../../../lib/backend";
 
 export async function GET() {
   try {

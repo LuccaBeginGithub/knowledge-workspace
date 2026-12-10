@@ -591,3 +591,51 @@ Playwright MCP used the previous verification's original DJI PDFs, confirmed byt
 The first active-only browser attempt returned a sanitized chat error. A fresh run succeeded. A combined comparison and historical lookup reached the ten-call budget after finding the correct evidence. The comparison and historical follow-up passed as separate turns with the existing budget. The final comparison also corrected an extra, miscounted summary in an earlier answer whose table values matched.
 
 The browser captures, persisted run records and passing `ingest.py`, `reindex.py` and `verify.py` commands are under `/tmp/knowledge-workspace-phase3-revision.ZCnioA/`. The test collections, alias and temporary servers were removed from service. Project Qdrant readiness returned HTTP 200.
+
+## Phase 4, step 1, 2026-12-10
+
+State: done
+
+Result: Workspace requests use same-origin Next.js routes with an allowlist of upstream paths. Playwright used `WORKSPACE_BACKEND_URL=http://127.0.0.1:8003` and verified an unavailable backend and a rejected malformed document ID. Offline tests verified bounded job ordering, KB-scoped conversations and document reads, production settings, and identical outline anchors on repeated requests. A scan of 422 browser JavaScript assets found no configured chat key.
+
+## Phase 4, step 2, 2026-12-10
+
+State: done
+
+Result: Playwright uploaded both DJI PDFs as versions of one document and verified the saved bytes. It observed in-progress jobs across a reload, exercised the file chooser and drag-and-drop, and checked all five duplicate prompts. It declined the changed-file suggestion and confirmed the version-like filename as v2. A metadata conflict reached Ready after retry with confirmed products. A guarded URL failure displayed its reason on both attempts. A failed v3 kept v2 active, and a disposable Markdown source was deleted after confirmation. A drag-and-drop job queued while the reindex was running. The desktop panes appeared left to right at 1440 pixels, and the 390-pixel layout fit the viewport without horizontal overflow. The separate Retrieval Lab route displayed its stub.
+
+## Phase 4, step 3, 2026-12-10
+
+State: done
+
+Decisions made. Use the installed PDFium binding to render the selected PDF page on demand. This gives the workspace exact page state for navigation and citations. The viewer presents a raster image. Users can select text in Markdown or open the original PDF for its text layer. This uses the existing dependency lock.
+
+Result: Playwright opened PDF pages, downloaded the selected original, navigated the Markdown outline and chunk links, and opened the archived version. The saved official HTML snapshot displayed in a sandboxed iframe. Offline tests verified that script and external resource references are removed from snapshot output, PDF page bounds are enforced, and repeated CJK headings receive distinct stable IDs.
+
+## Phase 4, step 4, 2026-12-10
+
+State: done
+
+Result: Playwright created products, assigned a parent, edited aliases, verified persistence after reload, and saw the invalid-parent error for a cycle. Cancelling confirmation sent no reindex request. Confirming queued job `2ee26c22d4284696a9a5d55b374bfd01`, which reached Ready and displayed 512 as the active chunk size. The active config became `af8244ce0ab85bb3a9dcc65d44d3ed3f`. The offline rebuild regression forced a publication failure, verified rollback to the previous active config and alias, and then completed the retry.
+
+## Phase 4, step 5, 2026-12-10
+
+State: done
+
+Result: Chat uses thread-scoped CopilotKit agents and the app's existing SQLite records for history. Playwright created and switched conversations and restored a live conversation after reload. A mock SSE run displayed its first visible text fragment before the remainder arrived. A retry after a safe run error kept one visible user question. An unsupported citation had no link. A verified record without a page or section opened its quotation. The activity panel showed tool names, arguments, result summaries and durations for live and restored runs. The backend emits answer deltas after checking citation evidence. Model reasoning is excluded from the activity stream.
+
+## Phase 4, step 6, 2026-12-10
+
+State: done
+
+Decisions made. The pinned LlamaIndex AG-UI adapter forwards the run to the backend. The existing FunctionAgent binds server-validated viewer tools and relays their navigation via typed AG-UI events. Browser handlers apply the same viewer state changes as manual navigation.
+
+Result: In v2 on PDF page 3, the question about D-RTK 3 produced `V16.01.00.02`. The first activity call was `read_document` with the selected document, v2 ID and `page: 3`. The citation returned the viewer from page 4 to page 3. Live `show_document_version` opened archived v1 and left v2 active. A live reference to the selected Markdown section returned `V14.03.00.09` and its section link opened anchor `ace8148e527950539867652ffddb930c` after reload. Browser runs with a mocked model exercised all six tools and rejected page 999 without moving the viewer. Offline tests rejected mismatched thread and version state.
+
+## Phase 4, step 7, 2026-12-10
+
+State: done
+
+Commands. `uv run --locked python -m unittest discover -s tests` exited 0 with 48 tests. `pnpm --dir frontend lint` and `WORKSPACE_BACKEND_URL=http://127.0.0.1:8003 pnpm --dir frontend build` exited 0. Playwright MCP ran the live and mocked walkthroughs. The build printed the existing CopilotKit notice about its own caller-identity-gated thread endpoints. The conversation picker uses the app's scoped conversation endpoints.
+
+Result: All mandatory Phase 4 checks passed. The disposable collections, alias and test servers were removed, and project Qdrant readiness returned HTTP 200. Browser captures, SQLite verification records and build logs are under `/tmp/knowledge-workspace-phase4.tvz5X3/`.

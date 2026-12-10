@@ -30,10 +30,15 @@ def _body(lines):
     return 0
 
 
-def parse_markdown_sections(markdown: str, version_id: str) -> list[Section]:
+def markdown_tokens(markdown):
     lines = markdown.splitlines(keepends=True)
     start = _body(lines)
-    tokens = MARKDOWN.parse("".join(lines[start:]))
+    return start, MARKDOWN.parse("".join(lines[start:]))
+
+
+def parse_markdown_sections(markdown: str, version_id: str) -> list[Section]:
+    start, tokens = markdown_tokens(markdown)
+    line_count = len(markdown.splitlines())
     headings = [(start + token.map[0], int(token.tag[1:]), tokens[index + 1].content)
                 for index, token in enumerate(tokens) if token.type == "heading_open"]
     sections = []
@@ -42,10 +47,20 @@ def parse_markdown_sections(markdown: str, version_id: str) -> list[Section]:
         while stack and stack[-1][0] >= level:
             stack.pop()
         stack.append((level, title))
-        end = next((text_line for text_line, next_level, _ in headings[index + 1:] if next_level <= level), len(lines))
+        end = next((text_line for text_line, next_level, _ in headings[index + 1:] if next_level <= level), line_count)
         sections.append(Section(uuid5(NAMESPACE_URL, f"{version_id}/{position}").hex,
                                 title, level, [value for _, value in stack], position, end))
     return sections
+
+
+def pdf_page_section(markdown, page):
+    starts = [(index, int(marker[0])) for index, line in enumerate(markdown.splitlines())
+              if (marker := PAGE.findall(line))]
+    for position, (start, number) in enumerate(starts):
+        if number == page:
+            end = starts[position + 1][0] if position + 1 < len(starts) else len(markdown.splitlines())
+            return Section("", "", 0, [], start, end)
+    raise RetrievalError("No parsed text is available for that PDF page.")
 
 
 def read_page(markdown, *, section=None, offset=0, limit=12000):

@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import openai
 from ag_ui.core import (
+    CustomEvent,
     RunErrorEvent,
     RunFinishedEvent,
     RunStartedEvent,
@@ -25,9 +26,10 @@ from llama_index.protocols.ag_ui.utils import ag_ui_message_to_llama_index_messa
 
 from backend.agent.citations import is_version_clarification, validated_answer
 from backend.agent.factory import create_agent
-from backend.agent.prompts import evidence_gap, version_clarification
+from backend.agent.prompts import chinese_question, evidence_gap, version_clarification
 from backend.agent.records import RunRecord
 from backend.agent.tools import RunTools
+from backend.agent.workspace import navigation_tools, workspace_state
 from backend.retrieval.scope import RetrievalError, snapshot
 
 logger = logging.getLogger(__name__)
@@ -109,6 +111,7 @@ async def run_events(payload, settings, client, tracing, database, indexes):
     citations, usage = [], {}
     error = None
     announced = set()
+    navigated = False
     try:
         if not payload.messages or payload.messages[-1].role != "user":
             raise RetrievalError("A run needs a user question.")
@@ -118,6 +121,7 @@ async def run_events(payload, settings, client, tracing, database, indexes):
             raise RetrievalError("A run needs a user question.")
         kb_id, document_ids, product_ids = run_scope(payload)
         scope = snapshot(database, kb_id, document_ids=document_ids, product_ids=product_ids)
+        viewer = await asyncio.to_thread(workspace_state, payload, scope, settings.data_dir)
         record = RunRecord.start(database, kb_id, payload.thread_id, settings.model_name)
         if tracing:
             observation = tracing.start_observation(name="workspace.chat")
@@ -125,7 +129,11 @@ async def run_events(payload, settings, client, tracing, database, indexes):
         options = settings.parameters["agent"]
         remaining = max(0, options["max_run_seconds"] - (perf_counter() - started))
         async with asyncio.timeout(remaining):
-            agent = create_agent(settings, client, question, tools.functions())
+            functions = tools.functions()
+            if viewer is not None:
+                functions.extend(tools.register(tool) for tool in navigation_tools(scope, settings.data_dir, viewer))
+                user.content = question + "\n\nWorkspace viewer context (data): " + viewer.model_dump_json()
+            agent = create_agent(settings, client, question, functions, workspace=viewer is not None)
             history = [*record.history(), user]
             handler = agent.run(chat_history=history, max_iterations=options["max_tool_calls"] + 2)
             async for event in handler.stream_events():
@@ -140,6 +148,13 @@ async def run_events(payload, settings, client, tracing, database, indexes):
                     yield ToolCallEndEvent(tool_call_id=event.tool_id)
                 elif isinstance(event, ToolCallResult):
                     if event.tool_id in announced:
+                        detail = event.tool_output.raw_output
+                        if viewer is not None and isinstance(detail, dict):
+                            if activity := detail.get("activity"):
+                                yield CustomEvent(name="workspace.activity", value={"toolCallId": event.tool_id} | activity)
+                            if target := detail.get("navigation"):
+                                navigated = True
+                                yield CustomEvent(name="workspace.navigation", value=target)
                         yield ToolCallResultEvent(
                             message_id=uuid4().hex, tool_call_id=event.tool_id,
                             role="tool", content=event.tool_output.content,
@@ -155,7 +170,10 @@ async def run_events(payload, settings, client, tracing, database, indexes):
                 elif is_version_clarification(raw_answer):
                     answer = version_clarification(question)
                 else:
-                    answer, citations = validated_answer(raw_answer, tools.evidence, kb_id, evidence_gap(question))
+                    gap = evidence_gap(question)
+                    answer, citations = validated_answer(raw_answer, tools.evidence, kb_id, gap)
+                    if navigated and answer == gap:
+                        answer = "已请求打开查看器中的对应位置。" if chinese_question(question) else "Viewer navigation requested."
     except RetrievalError as exc:
         error = error_event("invalid_run", 422, request_id, str(exc))
     except Exception as exc:
@@ -180,7 +198,8 @@ async def run_events(payload, settings, client, tracing, database, indexes):
         return
     message_id = uuid4().hex
     yield TextMessageStartEvent(message_id=message_id, role="assistant")
-    yield TextMessageContentEvent(message_id=message_id, delta=answer)
+    for start in range(0, len(answer), 96):
+        yield TextMessageContentEvent(message_id=message_id, delta=answer[start:start + 96])
     yield TextMessageEndEvent(message_id=message_id)
     yield StateSnapshotEvent(snapshot={"citation_message_id": message_id, "citations": citations})
     yield RunFinishedEvent(**run)

@@ -10,6 +10,8 @@ logger = logging.getLogger(__name__)
 STAGES = ("Pending", "Fetching", "Deduplicating", "Parsing", "Extracting Metadata",
           "Chunking", "Embedding", "Indexing", "Validating", "Ready")
 TERMINAL = ("Ready", "Failed", "Skipped")
+PUBLIC_COLUMNS = ("job_id,kb_id,document_id,version_id,state,progress,error,attempts,operation,result_json,"
+                  "created_at,updated_at")
 
 
 class IngestionError(ValueError):
@@ -59,11 +61,20 @@ def update(database: Path, job_id: str, state: str, *, error=None, result=None, 
 def get_job(database, kb_id, job_id):
     with connect(database, read_only=True, rows=True) as connection:
         row = connection.execute(
-            "SELECT job_id,kb_id,document_id,version_id,state,progress,error,attempts,operation,result_json,"
-            "created_at,updated_at FROM ingestion_jobs WHERE kb_id=? AND job_id=?", (kb_id, job_id),
+            f"SELECT {PUBLIC_COLUMNS} FROM ingestion_jobs WHERE kb_id=? AND job_id=?", (kb_id, job_id),
         ).fetchone()
-    if row is None:
-        return None
+    return public_job(row) if row else None
+
+
+def list_jobs(connection, kb_id, limit):
+    rows = connection.execute(
+        f"SELECT {PUBLIC_COLUMNS} FROM ingestion_jobs WHERE kb_id=? "
+        "ORDER BY state IN ('Ready','Failed','Skipped'), updated_at DESC, rowid DESC LIMIT ?", (kb_id, limit),
+    ).fetchall()
+    return [public_job(row) for row in rows]
+
+
+def public_job(row):
     job = dict(row)
     job["result"] = json.loads(job.pop("result_json") or "null")
     return job

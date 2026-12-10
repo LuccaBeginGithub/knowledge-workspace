@@ -20,12 +20,14 @@ DENSE = "text-dense"
 SPARSE = "text-sparse-new"
 CONFIG_KEYS = ("chunk_size", "chunk_overlap", "chunking_strategy", "embedding_model", "embedding_revision",
                "sparse_model", "sparse_preprocessing")
+CHUNK_SIZES = (128, 256, 512, 1024)
+CHUNK_OVERLAPS = (0, 32, 64)
 
 
 def desired_index(settings, overrides=None):
     parameters = settings.parameters
     chunking = parameters["chunking"] | (overrides or {})
-    if chunking["chunk_size"] not in {128, 256, 512, 1024} or chunking["chunk_overlap"] not in {0, 32, 64}:
+    if chunking["chunk_size"] not in CHUNK_SIZES or chunking["chunk_overlap"] not in CHUNK_OVERLAPS:
         raise IngestionError("Unsupported chunk size or overlap.")
     qdrant = parameters["qdrant"]
     return {

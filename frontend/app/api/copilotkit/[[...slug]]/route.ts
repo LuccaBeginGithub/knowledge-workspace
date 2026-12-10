@@ -1,6 +1,7 @@
 import { LlamaIndexAgent } from "@ag-ui/llamaindex";
 import { CopilotRuntime, createCopilotRuntimeHandler } from "@copilotkit/runtime/v2";
-import { backendUrl, agentId } from "../../../../lib/runtime";
+import { backendUrl } from "../../../../lib/backend";
+import { agentId } from "../../../../lib/runtime";
 
 const runtime = new CopilotRuntime({
   agents: { [agentId]: new LlamaIndexAgent({ url: `${backendUrl}/agent/run` }) },

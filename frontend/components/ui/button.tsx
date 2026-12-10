@@ -10,14 +10,17 @@ const buttonVariants = cva(
       variant: {
         primary: "bg-[#254d3b] text-white hover:bg-[#173a2b]",
         outline: "border border-[#d4ded4] bg-white text-[#254d3b] hover:bg-[#edf2ec]",
+        ghost: "text-[#254d3b] hover:bg-[#edf2ec]",
       },
+      size: { default: "", sm: "px-2.5 py-1.5 text-xs" },
     },
-    defaultVariants: { variant: "primary" },
+    defaultVariants: { variant: "primary", size: "default" },
   },
 );
 
-export function Button({ className, variant, ...props }: ComponentProps<"button"> & {
-  variant?: "primary" | "outline";
+export function Button({ className, variant, size, ...props }: ComponentProps<"button"> & {
+  variant?: "primary" | "outline" | "ghost";
+  size?: "default" | "sm";
 }) {
-  return <button className={twMerge(clsx(buttonVariants({ variant }), className))} {...props} />;
+  return <button className={twMerge(clsx(buttonVariants({ variant, size }), className))} {...props} />;
 }

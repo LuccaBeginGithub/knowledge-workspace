@@ -4,14 +4,14 @@ from dataclasses import asdict, dataclass, field
 from time import perf_counter
 from typing import Annotated, Literal
 
-from llama_index.core.tools import FunctionTool
+from llama_index.core.tools import FunctionTool, ToolOutput
 from pydantic import Field, ValidationError
 
 from backend.ingestion.chunks import tokenizer
 from backend.ingestion.indexes import EMBEDDING_REVISION
 from backend.retrieval.scope import RetrievalError
 from backend.retrieval.search import expand, search
-from backend.retrieval.sections import parse_markdown_sections, read_page
+from backend.retrieval.sections import parse_markdown_sections, pdf_page_section, read_page
 from backend.storage.files import contained
 
 Positive = Annotated[int, Field(gt=0)]
@@ -21,6 +21,20 @@ IDs = Annotated[list[str], Field(max_length=100)]
 
 def _validated_json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def summarize(payload):
+    if "error" in payload:
+        return str(payload["error"])[:240]
+    if "navigation" in payload:
+        target = payload["navigation"]
+        return f"Opened {target['tab']}" + (f" at page {target['page']}" if target["page"] else "")
+    for key in ("chunks", "products", "documents", "sections"):
+        if key in payload:
+            return f"{len(payload[key])} {key}"
+    if "content" in payload:
+        return f"{len(payload['content'])} characters of Markdown"
+    return "Completed"
 
 
 @dataclass
@@ -48,6 +62,7 @@ class RunTools:
             started = perf_counter()
             call = {"name": name, "arguments": arguments}
             self.calls.append(call)
+            navigation = None
             try:
                 if arguments.keys() - schema.model_fields.keys():
                     raise RetrievalError("Unknown tool argument.")
@@ -73,17 +88,29 @@ class RunTools:
                 self.tokens += count
                 self.evidence.update(pending)
                 call["evidence_tokens"] = count
+                call["summary"] = summarize(payload)
+                navigation = payload.get("navigation")
             except ValidationError:
-                encoded = _validated_json({"error": "Invalid arguments for this tool."})
+                call["summary"] = "Invalid arguments for this tool."
+                encoded = _validated_json({"error": call["summary"]})
             except RetrievalError as error:
+                call["summary"] = str(error)[:240]
                 encoded = _validated_json({"error": str(error)})
             except Exception:
-                encoded = _validated_json({"error": "The tool could not read the requested data."})
+                call["summary"] = "The tool could not read the requested data."
+                encoded = _validated_json({"error": call["summary"]})
             call["result_chars"] = len(encoded)
             call["latency_ms"] = round((perf_counter() - started) * 1000)
-            return encoded
+            return encoded, call, navigation
 
-        return FunctionTool.from_defaults(async_fn=execute, tool_metadata=metadata)
+        async def result(value):
+            if isinstance(value, str):
+                return value
+            content, activity, navigation = value
+            return ToolOutput(tool_name=name, content=content, raw_input=activity["arguments"],
+                              raw_output={"activity": activity, "navigation": navigation})
+
+        return FunctionTool.from_defaults(async_fn=execute, async_callback=result, tool_metadata=metadata)
 
     def functions(self):
         scope = self.scope
@@ -166,10 +193,11 @@ class RunTools:
             }
 
         def read_document(document_id: str, version_id: str | None = None, offset: Offset = 0,
-                          limit: Positive = cap):
-            """Read canonical Markdown by paragraph or table row, including documents without an outline."""
+                          limit: Positive = cap, page: Positive | None = None):
+            """Read canonical Markdown. Pass page to restrict the read to the specified PDF page."""
             selected, markdown = load_markdown(document_id, version_id)
-            return read_page(markdown, offset=offset, limit=min(limit, cap)) | {
+            section = pdf_page_section(markdown, page) if page is not None else None
+            return read_page(markdown, section=section, offset=offset, limit=min(limit, cap)) | {
                 "document_id": document_id, "version_id": selected, "node_id": None,
                 "section_id": None, "heading_path": [],
             }

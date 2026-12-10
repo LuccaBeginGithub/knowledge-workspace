@@ -55,6 +55,8 @@ cd frontend && pnpm install --frozen-lockfile && pnpm dev
 
 `config.yaml` holds application parameters. `.env` holds secrets (`OPENROUTER_API_KEY`, `MODEL_NAME`, `QDRANT_URL`, `LANGFUSE_*`). `.env.example` keeps them blank. Only `backend/config.py` reads either file. Both `.env` and `data/` stay out of version control.
 
+Set `WORKSPACE_BACKEND_URL` in the Next.js server environment to change the FastAPI address. It defaults to `http://127.0.0.1:8000`. The browser uses same-origin workspace and Copilot routes. PDF pages are rendered on demand with the PDFium binding already used by Docling.
+
 ## Sparse index compatibility
 
 `qdrant.sparse_preprocessing` selects `han_bigrams_dotted_firmware` version 1. Both BM25 callbacks use the shared preprocessor in `backend/retrieval/sparse.py`. It emits overlapping Han bigrams and replaces the dots in recognized firmware identifiers with underscores before BM25 tokenization. Source files, Markdown, chunks, payload metadata and dense embedding inputs keep their original text.

@@ -6,9 +6,11 @@ import httpx
 from fastapi import FastAPI
 
 from backend.api.agent import router as agent_router
+from backend.api.conversations import router as conversations_router
 from backend.api.health import router as health_router
 from backend.api.ingestion import router as ingestion_router
 from backend.api.products import router as products_router
+from backend.api.views import router as views_router
 from backend.ingestion import jobs
 from backend.ingestion.indexes import Indexes
 from backend.ingestion.pipeline import Pipeline
@@ -73,8 +75,10 @@ def create_app(
     app = FastAPI(lifespan=lifespan)
     app.include_router(health_router)
     app.include_router(agent_router)
+    app.include_router(conversations_router)
     app.include_router(ingestion_router)
     app.include_router(products_router)
+    app.include_router(views_router)
     return app
 
 

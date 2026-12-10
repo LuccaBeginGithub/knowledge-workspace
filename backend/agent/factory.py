@@ -4,7 +4,7 @@ from llama_index.llms.openrouter import OpenRouter
 from backend.agent.prompts import system_prompt
 
 
-def create_agent(settings, client, question, tools):
+def create_agent(settings, client, question, tools, *, workspace=False):
     config = settings.parameters["agent"]
     llm = OpenRouter(
         model=settings.model_name,
@@ -24,5 +24,5 @@ def create_agent(settings, client, question, tools):
         initial_tool_choice="required",
         allow_parallel_tool_calls=False,
         timeout=config["max_run_seconds"],
-        system_prompt=system_prompt(question),
+        system_prompt=system_prompt(question, workspace=workspace),
     )
