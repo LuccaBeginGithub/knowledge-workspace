@@ -1,0 +1,46 @@
+import json
+from dataclasses import dataclass
+from uuid import NAMESPACE_URL, uuid4, uuid5
+
+from llama_index.core.llms import ChatMessage
+
+from backend.retrieval.scope import RetrievalError
+from backend.storage.database import connect
+
+
+@dataclass
+class RunRecord:
+    database: object
+    conversation_id: str
+    model: str
+    model_returned: str | None = None
+
+    @classmethod
+    def start(cls, database, kb_id, thread_id, model):
+        identifier = uuid5(NAMESPACE_URL, f"workspace/{kb_id}/{thread_id}").hex
+        with connect(database) as db:
+            db.execute("INSERT INTO conversations(conversation_id,kb_id,thread_id) VALUES (?,?,?) "
+                       "ON CONFLICT(thread_id) DO NOTHING", (identifier, kb_id, thread_id))
+            owner = db.execute("SELECT kb_id,conversation_id FROM conversations WHERE thread_id=?",
+                               (thread_id,)).fetchone()
+            if owner[0] != kb_id:
+                raise RetrievalError("The conversation belongs to a different knowledge base.")
+        return cls(database, owner[1], model)
+
+    def history(self):
+        with connect(self.database, read_only=True) as db:
+            rows = db.execute("SELECT role,content FROM messages WHERE conversation_id=? AND error IS NULL "
+                              "AND role IN ('user','assistant') ORDER BY rowid", (self.conversation_id,)).fetchall()
+        return [ChatMessage(role=role, content=content) for role, content in rows if content]
+
+    def finish(self, question, answer, calls, citations, latency_ms, usage, error):
+        with connect(self.database) as db:
+            db.execute("INSERT INTO messages(message_id,conversation_id,role,content) VALUES (?,?,'user',?)",
+                       (uuid4().hex, self.conversation_id, question))
+            db.execute(
+                "INSERT INTO messages(message_id,conversation_id,role,content,tool_calls,citations,"
+                "model_requested,model_returned,latency_ms,token_usage,error) VALUES (?,?, 'assistant',?,?,?,?,?,?,?,?)",
+                (uuid4().hex, self.conversation_id, answer, json.dumps(calls, ensure_ascii=False),
+                 json.dumps(citations, ensure_ascii=False), self.model, self.model_returned, latency_ms,
+                 json.dumps(usage) if usage is not None else None, error),
+            )

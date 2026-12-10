@@ -14,7 +14,8 @@ async def run_agent(payload: RunAgentInput, request: Request):
     encoder = EventEncoder()
 
     async def stream():
-        async for event in run_events(payload, state.settings, state.chat_client, state.tracing):
+        async for event in run_events(payload, state.settings, state.chat_client, state.tracing,
+                                      state.database, state.ingestion.indexes):
             yield encoder.encode(event)
 
     return StreamingResponse(stream(), media_type="text/event-stream")

@@ -1,6 +1,8 @@
+import asyncio
 import json
 import logging
 import re
+from time import perf_counter
 from uuid import uuid4
 
 import openai
@@ -8,6 +10,7 @@ from ag_ui.core import (
     RunErrorEvent,
     RunFinishedEvent,
     RunStartedEvent,
+    StateSnapshotEvent,
     TextMessageContentEvent,
     TextMessageEndEvent,
     TextMessageStartEvent,
@@ -20,7 +23,12 @@ from llama_index.core.agent.workflow import AgentOutput, AgentStream, ToolCall, 
 from llama_index.core.workflow.errors import WorkflowTimeoutError
 from llama_index.protocols.ag_ui.utils import ag_ui_message_to_llama_index_message
 
-from backend.agent.placeholder import create_agent
+from backend.agent.citations import validated_answer
+from backend.agent.factory import create_agent
+from backend.agent.prompts import evidence_gap
+from backend.agent.records import RunRecord
+from backend.agent.tools import RunTools
+from backend.retrieval.scope import RetrievalError, snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +59,38 @@ def provider_error(error, request_id, secrets):
     return error_event("chat_error", 502, request_id, "The chat request failed.")
 
 
-async def run_events(payload, settings, client, tracing):
+def run_scope(payload):
+    forwarded = payload.forwarded_props
+    if forwarded is not None and not isinstance(forwarded, dict):
+        raise RetrievalError("Invalid retrieval scope.")
+    raw = (forwarded or {}).get("retrievalScope", {})
+    if not isinstance(raw, dict) or raw.keys() - {"kbId", "historyVersionIds"}:
+        raise RetrievalError("Invalid retrieval scope.")
+    kb_id = raw.get("kbId", "default")
+    history = raw.get("historyVersionIds", [])
+    if (not isinstance(kb_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", kb_id)
+            or not isinstance(history, list) or len(history) > 100
+            or any(not isinstance(item, str) or len(item) > 128 for item in history)):
+        raise RetrievalError("Invalid retrieval scope.")
+    return kb_id, history
+
+
+def record_usage(raw, record, usage):
+    if hasattr(raw, "model_dump"):
+        raw = raw.model_dump()
+    if not isinstance(raw, dict):
+        return
+    if isinstance(raw.get("model"), str):
+        record.model_returned = raw["model"]
+    values = raw.get("usage")
+    if isinstance(values, dict) and isinstance(raw.get("id"), str):
+        counts = {key: values[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+                  if isinstance(values.get(key), int)}
+        if counts:
+            usage[raw["id"]] = counts
+
+
+async def run_events(payload, settings, client, tracing, database, indexes):
     request_id = uuid4().hex
     run = {"thread_id": payload.thread_id, "run_id": payload.run_id}
     yield RunStartedEvent(**run, protocol_version="1.0")
@@ -59,52 +98,83 @@ async def run_events(payload, settings, client, tracing):
         yield error_event("chat_unavailable", 503, request_id, "Chat is unavailable until a model and key are configured.")
         return
 
-    handler = None
-    observation = tracing.start_observation(name="workspace.chat") if tracing else None
-    message_id = None
-    final_text = ""
+    handler = record = tools = observation = None
+    started = perf_counter()
+    raw_answer, answer = "", ""
+    question = ""
+    citations, usage = [], {}
+    error = None
+    announced = set()
     try:
-        history = [
-            ag_ui_message_to_llama_index_message(message)
-            for message in payload.messages
-            if message.role in {"user", "assistant", "tool"}
-        ]
-        agent = create_agent(settings, client)
-        handler = agent.run(chat_history=history, max_iterations=settings.parameters["agent"]["max_tool_calls"])
-        async for event in handler.stream_events():
-            if isinstance(event, AgentStream) and event.delta:
-                if message_id is None:
-                    message_id = uuid4().hex
-                    yield TextMessageStartEvent(message_id=message_id, role="assistant")
-                yield TextMessageContentEvent(message_id=message_id, delta=event.delta)
-            elif isinstance(event, AgentOutput):
-                final_text = event.response.content or ""
-                if message_id is None and final_text.strip():
-                    message_id = uuid4().hex
-                    yield TextMessageStartEvent(message_id=message_id, role="assistant")
-                    yield TextMessageContentEvent(message_id=message_id, delta=final_text)
-                if message_id is not None:
-                    yield TextMessageEndEvent(message_id=message_id)
-                    message_id = None
-            elif isinstance(event, ToolCall):
-                yield ToolCallStartEvent(tool_call_id=event.tool_id, tool_call_name=event.tool_name)
-                yield ToolCallArgsEvent(tool_call_id=event.tool_id, delta=json.dumps(event.tool_kwargs))
-                yield ToolCallEndEvent(tool_call_id=event.tool_id)
-            elif isinstance(event, ToolCallResult):
-                yield ToolCallResultEvent(
-                    message_id=uuid4().hex, tool_call_id=event.tool_id, role="tool", content=event.tool_output.content,
-                )
-        await handler
-        if not final_text.strip():
-            yield error_event("empty_answer", 502, request_id, "The chat provider returned an empty answer.")
-            return
-        yield RunFinishedEvent(**run)
-    except Exception as error:
-        if message_id is not None:
-            yield TextMessageEndEvent(message_id=message_id)
-        yield provider_error(error, request_id, (settings.chat_key, settings.langfuse_secret_key))
+        if not payload.messages or payload.messages[-1].role != "user":
+            raise RetrievalError("A run needs a user question.")
+        user = ag_ui_message_to_llama_index_message(payload.messages[-1])
+        question = user.content or ""
+        if not question.strip():
+            raise RetrievalError("A run needs a user question.")
+        kb_id, history_ids = run_scope(payload)
+        scope = snapshot(database, kb_id, history_ids)
+        record = RunRecord.start(database, kb_id, payload.thread_id, settings.model_name)
+        if tracing:
+            observation = tracing.start_observation(name="workspace.chat")
+        tools = RunTools(scope, settings, indexes)
+        options = settings.parameters["agent"]
+        remaining = max(0, options["max_run_seconds"] - (perf_counter() - started))
+        async with asyncio.timeout(remaining):
+            agent = create_agent(settings, client, question, tools.functions())
+            history = [*record.history(), user]
+            handler = agent.run(chat_history=history, max_iterations=options["max_tool_calls"] + 2)
+            async for event in handler.stream_events():
+                if isinstance(event, (AgentStream, AgentOutput)):
+                    record_usage(event.raw, record, usage)
+                    if isinstance(event, AgentOutput):
+                        raw_answer = event.response.content or ""
+                elif isinstance(event, ToolCall) and len(announced) < options["max_tool_calls"]:
+                    announced.add(event.tool_id)
+                    yield ToolCallStartEvent(tool_call_id=event.tool_id, tool_call_name=event.tool_name)
+                    yield ToolCallArgsEvent(tool_call_id=event.tool_id, delta=json.dumps(event.tool_kwargs))
+                    yield ToolCallEndEvent(tool_call_id=event.tool_id)
+                elif isinstance(event, ToolCallResult):
+                    if event.tool_id in announced:
+                        yield ToolCallResultEvent(
+                            message_id=uuid4().hex, tool_call_id=event.tool_id,
+                            role="tool", content=event.tool_output.content,
+                        )
+                    if tools.limit_error:
+                        break
+            if tools.limit_error:
+                error = error_event("budget_exceeded", 422, request_id, tools.limit_error)
+            else:
+                await handler
+                if not raw_answer.strip():
+                    error = error_event("empty_answer", 502, request_id, "The chat provider returned an empty answer.")
+                else:
+                    answer, citations = validated_answer(raw_answer, tools.evidence, kb_id, evidence_gap(question))
+    except RetrievalError as exc:
+        error = error_event("invalid_run", 422, request_id, str(exc))
+    except Exception as exc:
+        error = provider_error(exc, request_id, (settings.chat_key, settings.langfuse_secret_key))
     finally:
         if handler is not None and not handler.is_done():
             await handler.cancel_run()
-        if observation is not None:
+        if record is not None:
+            latency = round((perf_counter() - started) * 1000)
+            calls = tools.calls if tools else []
+            totals = {key: sum(item.get(key, 0) for item in usage.values())
+                      for key in {key for item in usage.values() for key in item}} or None
+            record.finish(question, answer, calls, citations, latency, totals, error.code if error else None)
+            if observation:
+                observation.update(metadata={"tools": calls, "latency_ms": latency, "token_usage": totals,
+                                             "error": error.code if error else None})
+        if observation:
             observation.end()
+
+    if error:
+        yield error
+        return
+    message_id = uuid4().hex
+    yield TextMessageStartEvent(message_id=message_id, role="assistant")
+    yield TextMessageContentEvent(message_id=message_id, delta=answer)
+    yield TextMessageEndEvent(message_id=message_id)
+    yield StateSnapshotEvent(snapshot={"citation_message_id": message_id, "citations": citations})
+    yield RunFinishedEvent(**run)

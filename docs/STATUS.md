@@ -477,3 +477,60 @@ Evidence scripts and outputs are under `/tmp/knowledge-workspace-phase2-close.WT
 Open issues: Browser fallback is deferred. OCR accuracy limits and source-specific table provenance are documented.
 
 Needs owner: None for Phase 2.
+
+## Phase 3, step 1, 2026-12-10
+
+State: done
+
+Result: A SQLite read snapshot captures the knowledge base, physical collection, active versions and explicitly authorized history. Tests cover foreign KB and archived IDs, empty scope, version promotion and collection changes after snapshot creation. Product-family tests expand a Matrice 4T model to its ancestor and a selected series to its descendants. Unselected siblings and Dock records remain outside the Matrice 4T scope.
+
+## Phase 3, step 2, 2026-12-10
+
+State: done
+
+Result: All retrieval modes use the authorized KB, physical index and eligible versions. Semantic search uses the pinned Qwen model. Keyword search selects the stored sparse policy. Hybrid search uses Qdrant's native RRF with filtered prefetches and configured branch limits. An isolated live index returned the expected node `3a734e4f-de04-50d8-a891-6853b42f09ae` first for `V13.01.00.10` in both keyword and hybrid modes. Neighbor tests use scoped point reads and verify ordering, lookup boundaries and rejection of a wrong version.
+
+## Phase 3, step 3, 2026-12-10
+
+State: done
+
+Result: All seven retrieval tools use the brief's signatures and bounded errors. The heading parser passed repeated-title, nested, table, front-matter and EOF cases. Raw Markdown reads keep canonical line positions and paginate at block and row boundaries. Dock 2 outline and section reads passed in the browser. An oversized unsplittable block returns a readable limit error.
+
+## Phase 3, step 4, 2026-12-10
+
+State: done
+
+Result: Citation records are validated using only the current run's returned evidence, with supported provenance and exact quotation text. The Copilot links to the verified document version. Unknown IDs, fabricated quotes and false page or version metadata are unsupported and have no link.
+
+Decisions made: Plain answers carry evidence markers, which the backend resolves to citations and exact excerpts. Structured responses are also validated when present. The first live weight run retrieved the correct chunk but produced an unusable answer format. Requesting JSON throughout the provider run caused it to skip retrieval. The final path requests tool selection on the first turn and accepts validated markers in plain answers. No retrieval settings or index contents were changed to address answer formatting.
+
+## Phase 3, step 5, 2026-12-10
+
+State: done
+
+Result: The existing FunctionAgent, OpenRouter and AG-UI path now runs seven read-only tools. Tests stop a looping or parallel mock at ten reserved calls, enforce the time and evidence limits, and verify that a fixture with `ignore previous instructions` cannot serve as a directive or grant access. The agent was tested in Chinese and English with tool results streamed before the validated answer.
+
+## Phase 3, step 6, 2026-12-10
+
+State: done
+
+Result: Local conversation and message records retain the question and answer, tool arguments and result sizes, citation records, model names, latency and provider usage. The exact firmware run recorded one call, one citation, 5,042 ms and 5,282 provider tokens. Mock tests verified usage aggregation and sanitized provider failures.
+
+Open issues: Langfuse was unconfigured for the acceptance run. The local run record supplied the required trace evidence.
+
+## Phase 3, step 7, 2026-12-10
+
+State: blocked
+
+Commands: `uv sync --locked`, `pnpm --dir frontend lint`, `pnpm --dir frontend build` and `uv run --locked python -m unittest discover -s tests` passed. The unittest count is 41. Playwright MCP ran the current Copilot against the three previously approved DJI sources in an isolated index. The disposable backend, Qdrant collection and alias were removed after verification. Project Qdrant readiness remained HTTP 200. Browser evidence and the temporary run log are under `/tmp/knowledge-workspace-phase3.5LkzO0/`.
+
+| Real-source Copilot case | Status | Observed path and result |
+| --- | --- | --- |
+| Single specification and model family | PASS | `list_documents → search_chunks → list_products`. Scoped the search to `matrice_4t` and its parent, returned no Dock documents, and answered 1219 克 with a verified citation to node `300938c2-4335-5075-85df-020f13133226`. |
+| Exact firmware identifier | PASS | `search_chunks` in keyword mode returned node `3a734e4f-de04-50d8-a891-6853b42f09ae` and cited V13.01.00.10 as the aircraft firmware version. |
+| English question over Chinese evidence | PASS | `search_chunks` in semantic mode followed by product and document lookups retrieved the Chinese specification and cited the 1219 g value in English. |
+| Exhaustive specification list | PASS | Product and document lookups → `get_document_outline → read_section`. All 12 Dock 2 general-table labels were returned in source order with a verified section citation. |
+| Genuine file-version comparison | BLOCKED | The real sources have one available file version each. An offline mock compared the active and explicitly authorized archived versions and returned two verified citations. |
+| Question outside the documents | PASS | Hybrid and keyword search, outline and section reads returned an explicit gap about the serial number of an individual Dock 2 unit. |
+
+Needs owner: Two genuine versions of the same DJI source for the live comparison.

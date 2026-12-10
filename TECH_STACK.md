@@ -61,6 +61,8 @@ cd frontend && pnpm install --frozen-lockfile && pnpm dev
 
 `index_configs.sparse_preprocessing` records the policy used to build each collection. Sparse queries must select that stored policy for the target index. When the configured policy differs from the active index, startup queues a rebuild from stored Markdown. A new policy version needs an encoder implementation and regression fixtures. The rebuild uses a separate physical collection and publishes the `dji_production` alias after validation. A failed rebuild retains the current index.
 
+The agent snapshots the active physical collection and authorized document versions at run start. Semantic and keyword modes query their named vectors directly. Hybrid mode uses dense and sparse prefetches with native Qdrant RRF. [Qdrant native RRF](https://qdrant.tech/documentation/tutorials-and-examples/cloud-inference-hybrid-search/#run-hybrid-search)
+
 ## Reader limits
 
 The guarded URL client fetches static HTTP(S) bytes with destination checks on every redirect. The reader extracts content from the saved response without executing JavaScript. Empty HTML shells and detected challenge pages fail with a readable reason. A page that exposes some text in its initial HTML may yield only that text. Browser fallback is deferred and `parsing.browser_fallback` is set to `false`.

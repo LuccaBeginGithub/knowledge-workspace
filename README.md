@@ -25,3 +25,7 @@ test suite and `pnpm --dir frontend build` for a production frontend build.
 Use [the local API docs](http://127.0.0.1:8000/docs) to upload a file or submit a URL,
 then look up the returned job ID. Upload a changed file through the document's
 versions route with an explicit version and confirmation.
+
+Copilot searches the active versions by default. To explicitly include history
+in a run, open `/workspace?historyVersionId=<version_id>` and ask your question.
+Repeat the parameter for additional versions.
