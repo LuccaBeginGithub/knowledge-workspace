@@ -9,7 +9,9 @@ from backend.ingestion import jobs
 from backend.ingestion.chunks import build_chunks, tokenizer
 from backend.ingestion.fetch import fetch_url
 from backend.ingestion.identity import duplicate, normalize_url
-from backend.ingestion.indexes import CONFIG_KEYS, Indexes, active_index, desired_index, point_filter
+from backend.ingestion.indexes import (
+    CONFIG_KEYS, Indexes, active_index, desired_index, experiment_config, experiment_dependencies, point_filter,
+)
 from backend.ingestion.jobs import IngestionError
 from backend.ingestion.products import extract_product_metadata
 from backend.ingestion.readers import canonical_markdown, parse
@@ -39,6 +41,8 @@ def indexed_version(connection, config, version_id, count):
         "ON CONFLICT(index_config_id,version_id) DO UPDATE SET status='ready',chunk_count=excluded.chunk_count",
         (index_id, version_id, count),
     )
+    if config["purpose"] == "experiment":
+        return
     versions = connection.execute(
         "SELECT version_id FROM index_versions WHERE index_config_id=? ORDER BY version_id", (index_id,),
     ).fetchall()
@@ -67,6 +71,12 @@ class Pipeline:
         request = json.loads(job["request_json"])
         if job["operation"] == "reindex":
             self.reindex(job, request)
+        elif job["operation"] == "experiment_build":
+            self.build_experiment(job, request["index_config_id"])
+        elif job["operation"] == "experiment_activate":
+            self.activate_experiment(job, request["index_config_id"])
+        elif job["operation"] == "experiment_delete":
+            self.delete_experiment(job, request["index_config_id"])
         elif job["operation"] == "delete":
             self.delete(job, request)
         else:
@@ -216,16 +226,20 @@ class Pipeline:
                 (relative, name, raw_hash, final, version_id),
             )
 
-    def index_version(self, job, row, config):
+    def chunk_version(self, row, config):
         version_id = row["version_id"]
         with connect(self.database) as connection:
             product_ids, names = version_products(connection, version_id)
         canonical = contained(self.root, row["markdown_path"]).read_text(encoding="utf-8")
-        self.update(job, "Chunking")
         metadata = {key: row[key] for key in ("kb_id", "document_id", "version_id", "version",
                                               "filename", "source_url", "title", "lang")}
         nodes = build_chunks(canonical, metadata | {"product_ids": product_ids}, config,
                              tokenizer(config["embedding_model"], config["embedding_revision"]))
+        return canonical, nodes, names
+
+    def index_version(self, job, row, config):
+        self.update(job, "Chunking")
+        _, nodes, names = self.chunk_version(row, config)
         self.update(job, "Embedding")
         self.indexes.embed(config, nodes, names)
         self.update(job, "Indexing")
@@ -233,6 +247,72 @@ class Pipeline:
         self.update(job, "Validating")
         self.indexes.validate(config, nodes)
         return len(nodes)
+
+    def build_experiment(self, job, index_id):
+        kb_id = job["kb_id"]
+        with connect(self.database, rows=True) as connection:
+            config = experiment_config(connection, kb_id, index_id)
+            if config is None or config["deleted_at"] is not None:
+                raise IngestionError("The experiment index is unavailable.")
+            config = dict(config)
+            versions = json.loads(config["document_version_ids"])
+            rows = [version_row(connection, version) for version in versions]
+        try:
+            if not rows or any(row is None or row["kb_id"] != kb_id or row["status"] not in ("ready", "archived")
+                               for row in rows):
+                raise IngestionError("A frozen experiment version is unavailable.")
+            with connect(self.database) as connection:
+                connection.execute("UPDATE index_configs SET status='building',status_reason=NULL WHERE index_config_id=?",
+                                   (index_id,))
+            counts = [(row["version_id"], self.index_version(job, row, config)) for row in rows]
+            count = sum(num for _, num in counts)
+            if self.indexes.client.count(config["collection_name"], exact=True).count != count:
+                raise IngestionError("The experiment index has an unexpected point count.")
+            with connect(self.database) as connection:
+                for version, num in counts:
+                    indexed_version(connection, config, version, num)
+                connection.execute("UPDATE index_configs SET status='ready' WHERE index_config_id=?", (index_id,))
+                self.update(job, "Ready", result={"index_config_id": index_id, "chunk_count": count}, connection=connection)
+        except Exception as error:
+            reason = str(error) if isinstance(error, IngestionError) else "The experiment index could not be built."
+            with connect(self.database) as connection:
+                connection.execute("UPDATE index_configs SET status='failed',status_reason=? WHERE index_config_id=?",
+                                   (reason, index_id))
+            raise IngestionError(reason) from None
+
+    def activate_experiment(self, job, index_id):
+        kb_id = job["kb_id"]
+        with connect(self.database, rows=True) as connection:
+            config = experiment_config(connection, kb_id, index_id)
+            if config is None or config["deleted_at"] or config["status"] != "ready":
+                raise IngestionError("The experiment index is unavailable.")
+            memberships = dict(connection.execute(
+                "SELECT version_id,chunk_count FROM index_versions WHERE index_config_id=? AND status='ready'", (index_id,),
+            ))
+        if set(memberships) != set(json.loads(config["document_version_ids"])):
+            raise IngestionError("The experiment index is incomplete.")
+        if self.indexes.client.count(config["collection_name"], exact=True).count != sum(memberships.values()):
+            raise IngestionError("The experiment index has an unexpected point count.")
+        self.reindex(job, {"config": {key: config[key] for key in CONFIG_KEYS}})
+
+    def delete_experiment(self, job, index_id):
+        with connect(self.database, rows=True) as connection:
+            config = experiment_config(connection, job["kb_id"], index_id)
+            if config is None or connection.execute(
+                "SELECT 1 FROM knowledge_bases WHERE active_index_config_id=?", (index_id,),
+            ).fetchone():
+                raise IngestionError("Only experiment indexes can be deleted.")
+            collection = config["collection_name"]
+            if any(alias.collection_name == collection for alias in self.indexes.client.get_aliases().aliases):
+                raise IngestionError("An aliased collection cannot be deleted.")
+            connection.execute("UPDATE index_configs SET status='failed',status_reason='Deletion pending' "
+                               "WHERE index_config_id=? AND deleted_at IS NULL", (index_id,))
+        if config["deleted_at"] is None and self.indexes.client.collection_exists(collection):
+            self.indexes.client.delete_collection(collection)
+        with connect(self.database) as connection:
+            connection.execute("UPDATE index_configs SET deleted_at=COALESCE(deleted_at,CURRENT_TIMESTAMP),"
+                               "status_reason=NULL WHERE index_config_id=?", (index_id,))
+            self.update(job, "Ready", result={"deleted_index_id": index_id}, connection=connection)
 
     def reindex(self, job, request):
         kb_id = job["kb_id"]
@@ -251,10 +331,13 @@ class Pipeline:
             return
         if current is not None:
             self.indexes.publish_alias(kb_id, current["collection_name"])
-        counts = [(row["version_id"], self.index_version(job, row, config)) for row in rows]
-        self.indexes.ensure_collection(config)
-        self.indexes.publish_alias(kb_id, config["collection_name"])
+        with connect(self.database) as connection:
+            connection.execute("UPDATE index_configs SET status='building',status_reason=NULL WHERE index_config_id=?",
+                               (config["index_config_id"],))
         try:
+            counts = [(row["version_id"], self.index_version(job, row, config)) for row in rows]
+            self.indexes.ensure_collection(config)
+            self.indexes.publish_alias(kb_id, config["collection_name"])
             with connect(self.database) as connection:
                 for version_id, count in counts:
                     indexed_version(connection, config, version_id, count)
@@ -268,6 +351,13 @@ class Pipeline:
         except Exception:
             if current is not None:
                 self.indexes.publish_alias(kb_id, current["collection_name"])
+            else:
+                self.indexes.remove_alias(kb_id, config["collection_name"])
+            with connect(self.database) as connection:
+                connection.execute(
+                    "UPDATE index_configs SET status='failed',status_reason='The production rebuild failed.' "
+                    "WHERE index_config_id=?", (config["index_config_id"],),
+                )
             raise
 
     def queue_preprocessing_rebuilds(self):
@@ -292,6 +382,14 @@ class Pipeline:
         document_id = request["document_id"]
         kb_id = job["kb_id"]
         with connect(self.database, rows=True) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            dependent = experiment_dependencies(connection, kb_id, document_id)
+            if dependent and not request.get("confirmed"):
+                raise IngestionError("A version belongs to an experiment index. Confirm deletion to continue.")
+            connection.executemany(
+                "UPDATE index_configs SET status='failed',status_reason='A frozen document version was deleted.' "
+                "WHERE index_config_id=?", [(index_id,) for index_id in dependent],
+            )
             indexes = connection.execute("SELECT * FROM index_configs WHERE kb_id=?", (kb_id,)).fetchall()
             versions = connection.execute(
                 "SELECT version_id FROM document_versions WHERE document_id=?", (document_id,),
@@ -318,6 +416,8 @@ class Pipeline:
             connection.execute("DELETE FROM document_versions WHERE document_id=?", (document_id,))
             connection.execute("DELETE FROM documents WHERE document_id=? AND kb_id=?", (document_id, kb_id))
             for index in indexes:
+                if index["purpose"] == "experiment":
+                    continue
                 remaining = connection.execute("SELECT version_id FROM index_versions WHERE index_config_id=? ORDER BY version_id",
                                                (index["index_config_id"],)).fetchall()
                 connection.execute("UPDATE index_configs SET document_version_ids=? WHERE index_config_id=?",

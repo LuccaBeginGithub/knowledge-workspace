@@ -2,10 +2,10 @@ import { backendUrl } from "../../../../lib/backend";
 
 const id = "[A-Za-z0-9_-]{1,128}";
 const routes: Record<string, RegExp> = {
-  GET: new RegExp(`^(documents|documents/${id}/(?:versions|original|parsed|chunks|outline|view|snapshot|pages/[1-9][0-9]{0,8})|products|jobs(?:/${id})?|indexes/production|conversations(?:/${id})?)$`),
-  POST: new RegExp(`^(documents/(?:upload|url|${id}/versions)|products|jobs/${id}/retry|indexes/reindex)$`),
-  PATCH: new RegExp(`^products/${id}$`),
-  DELETE: new RegExp(`^documents/${id}$`),
+  GET: new RegExp(`^(documents|documents/${id}/(?:versions|original|parsed|chunks|outline|view|snapshot|pages/[1-9][0-9]{0,8})|products|jobs(?:/${id})?|indexes(?:/production)?|conversations(?:/${id})?|experiments(?:/${id})?)$`),
+  POST: new RegExp(`^(documents/(?:upload|url|${id}/versions)|products|jobs/${id}/retry|indexes/(?:reindex|build|${id}/activate)|chunking/preview|retrieval/test|experiments/run)$`),
+  PATCH: new RegExp(`^(?:products|experiments)/${id}$`),
+  DELETE: new RegExp(`^(?:documents|indexes)/${id}$`),
 };
 const query = new Set(["kb_id", "version_id", "limit", "inline", "confirmed"]);
 

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from backend.ingestion import jobs
-from backend.ingestion.indexes import CHUNK_OVERLAPS, CHUNK_SIZES, active_index, desired_index
+from backend.ingestion.indexes import CHUNK_OVERLAPS, CHUNK_SIZES, active_index, desired_index, experiment_dependencies
 from backend.ingestion.jobs import IngestionError
 from backend.storage.database import connect
 from backend.storage.files import BLOCK_SIZE, FILE_TYPES, VERSION, atomic_write, stage_path
@@ -243,11 +243,7 @@ def chunks(request: Request, document_id: str, version_id: str | None = None, kb
 async def delete(request: Request, document_id: str, confirmed: bool = False, kb_id: KB = "default"):
     with connect(request.app.state.database, rows=True) as connection:
         document(connection, kb_id, document_id)
-        experiment_use = connection.execute(
-            "SELECT 1 FROM index_configs i JOIN index_versions iv USING(index_config_id) "
-            "JOIN document_versions v USING(version_id) WHERE i.kb_id=? AND i.purpose='experiment' "
-            "AND v.document_id=? LIMIT 1", (kb_id, document_id),
-        ).fetchone()
+        experiment_use = experiment_dependencies(connection, kb_id, document_id)
     if experiment_use and not confirmed:
         raise HTTPException(409, "A version belongs to an experiment index. Confirm deletion to continue.")
-    return submit(request, kb_id, "delete", {"document_id": document_id})
+    return submit(request, kb_id, "delete", {"document_id": document_id, "confirmed": confirmed})

@@ -42,6 +42,7 @@ class RunTools:
     scope: object
     settings: object
     indexes: object
+    score_threshold: float | None = None
     evidence: dict = field(default_factory=dict)
     calls: list = field(default_factory=list)
     tokens: int = 0
@@ -67,7 +68,14 @@ class RunTools:
                 if arguments.keys() - schema.model_fields.keys():
                     raise RetrievalError("Unknown tool argument.")
                 args = schema.model_validate(arguments, strict=True).model_dump()
+                retrieval_started = perf_counter()
                 payload = await asyncio.to_thread(fn, **args)
+                if self.scope.all_versions and name in {
+                    "search_chunks", "expand_context", "get_document_outline", "read_section", "read_document",
+                }:
+                    call["retrieval_latency_ms"] = round((perf_counter() - retrieval_started) * 1000, 3)
+                    if "effective_parameters" in payload:
+                        call["effective_parameters"] = payload["effective_parameters"]
                 index = self.scope.index or {}
                 model = index.get("embedding_model", self.settings.parameters["embedding"]["model"])
                 encode = await asyncio.to_thread(tokenizer, model, index.get("embedding_revision", EMBEDDING_REVISION))
@@ -117,14 +125,15 @@ class RunTools:
         params = self.settings.parameters
 
         def list_products(keyword: str | None = None):
-            """List product IDs, names, aliases, parents, and active document counts."""
-            active = scope.select()
+            """List product IDs, names, aliases, parents, and document counts in the current scope."""
+            documents = scope.select()
             matching = [product for product in scope.products.values()
                         if not keyword or any(keyword.casefold() in value.casefold()
                                               for value in [product["product_id"], product["name"], *product["aliases"]])]
             return {"products": [
                 {key: product[key] for key in ("product_id", "name", "aliases", "parent_product_id")} |
-                {"document_count": sum(product["product_id"] in row["product_ids"] for row in active)}
+                {"document_count": len({row["document_id"] for row in documents
+                                        if product["product_id"] in row["product_ids"]})}
                 for product in matching
             ]}
 
@@ -152,8 +161,17 @@ class RunTools:
                           top_k: Positive = params["retrieval"]["default_top_k"], product_ids: IDs | None = None,
                           document_ids: IDs | None = None, version_ids: IDs | None = None):
             """Retrieve scoped chunks. Defaults to active files. Pass version IDs for archived files."""
-            return {"chunks": search(self.indexes, scope, self.settings, query, mode, top_k,
-                                     product_ids, document_ids, version_ids)}
+            if not scope.all_versions:
+                return {"chunks": search(self.indexes, scope, self.settings, query, mode, top_k,
+                                         product_ids, document_ids, version_ids)}
+            limit = min(top_k, params["retrieval"]["max_top_k"])
+            chunks = search(self.indexes, scope, self.settings, query, mode, limit,
+                            product_ids, document_ids, version_ids, score_threshold=self.score_threshold)
+            rows = scope.select(product_ids=product_ids, document_ids=document_ids, version_ids=version_ids)
+            return {"chunks": [dict(chunk, rank=rank) for rank, chunk in enumerate(chunks, 1)],
+                    "effective_parameters": {"mode": mode, "top_k": limit, "score_threshold": self.score_threshold,
+                                             "product_ids": product_ids, "document_ids": document_ids,
+                                             "version_ids": [row["version_id"] for row in rows]}}
 
         def expand_context(node_id: str, direction: Literal["both", "previous", "next"] = "both",
                            num_nodes: Positive = params["context_expansion"]["default_num_nodes"]):

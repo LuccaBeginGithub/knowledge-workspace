@@ -1,6 +1,7 @@
 import json
 import math
 import re
+from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from uuid import NAMESPACE_URL, uuid5
@@ -22,6 +23,7 @@ CONFIG_KEYS = ("chunk_size", "chunk_overlap", "chunking_strategy", "embedding_mo
                "sparse_model", "sparse_preprocessing")
 CHUNK_SIZES = (128, 256, 512, 1024)
 CHUNK_OVERLAPS = (0, 32, 64)
+CHUNK_STRATEGIES = ("sentence", "markdown_then_sentence")
 
 
 def desired_index(settings, overrides=None):
@@ -29,6 +31,8 @@ def desired_index(settings, overrides=None):
     chunking = parameters["chunking"] | (overrides or {})
     if chunking["chunk_size"] not in CHUNK_SIZES or chunking["chunk_overlap"] not in CHUNK_OVERLAPS:
         raise IngestionError("Unsupported chunk size or overlap.")
+    if chunking["strategy"] not in CHUNK_STRATEGIES:
+        raise IngestionError("Unsupported chunking strategy.")
     qdrant = parameters["qdrant"]
     return {
         "chunk_size": chunking["chunk_size"], "chunk_overlap": chunking["chunk_overlap"],
@@ -73,6 +77,22 @@ def active_index(connection, kb_id):
     ).fetchone()
 
 
+def experiment_dependencies(connection, kb_id, document_id):
+    return [row[0] for row in connection.execute(
+        "SELECT DISTINCT i.index_config_id FROM index_configs i, json_each(i.document_version_ids) version "
+        "JOIN document_versions v ON v.version_id=version.value "
+        "WHERE i.kb_id=? AND i.purpose='experiment' AND i.deleted_at IS NULL AND v.document_id=?",
+        (kb_id, document_id),
+    )]
+
+
+def experiment_config(connection, kb_id, index_id):
+    return connection.execute(
+        "SELECT * FROM index_configs WHERE kb_id=? AND index_config_id=? AND purpose='experiment'",
+        (kb_id, index_id),
+    ).fetchone()
+
+
 @dataclass
 class Indexes:
     settings: object
@@ -86,17 +106,28 @@ class Indexes:
     def alias(self, kb_id):
         return self.namespace if kb_id == "default" else f"{self.namespace}_{kb_id}"
 
-    def candidate(self, kb_id, key, target=None):
+    def candidate(self, kb_id, key, target=None, *, manifest=None, connection=None):
         index_id = uuid5(NAMESPACE_URL, f"knowledge-workspace/{self.alias(kb_id)}/{key}").hex
         values = target or desired_index(self.settings)
-        with connect(self.database, rows=True) as connection:
-            connection.execute(
+        experiment = manifest is not None
+        context = nullcontext(connection) if connection is not None else connect(self.database, rows=True)
+        with context as db:
+            name = f"{self.alias(kb_id)}_{index_id}"
+            if experiment:
+                prefix = f"{self.namespace}_exp" if self.namespace != "dji_production" else "dji_exp"
+                kb_suffix = "" if kb_id == "default" else f"_{kb_id}"
+                name = f"{prefix}{kb_suffix}_t{values['chunk_size']}_o{values['chunk_overlap']}"
+                if db.execute("SELECT 1 FROM index_configs WHERE collection_name=?", (name,)).fetchone():
+                    name += f"_{index_id[:12]}"
+            db.execute(
                 "INSERT INTO index_configs(index_config_id,kb_id,collection_name,chunk_size,chunk_overlap,"
-                "chunking_strategy,embedding_model,embedding_revision,sparse_model,sparse_preprocessing,purpose,status) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,'production','building') ON CONFLICT(index_config_id) DO NOTHING",
-                (index_id, kb_id, f"{self.alias(kb_id)}_{index_id}", *(values[key] for key in CONFIG_KEYS)),
+                "chunking_strategy,embedding_model,embedding_revision,sparse_model,sparse_preprocessing,purpose,status,"
+                "document_version_ids) VALUES (?,?,?,?,?,?,?,?,?,?,?,'building',?) "
+                "ON CONFLICT(index_config_id) DO NOTHING",
+                (index_id, kb_id, name, *(values[key] for key in CONFIG_KEYS),
+                 "experiment" if experiment else "production", json.dumps(manifest or [])),
             )
-            return dict(connection.execute("SELECT * FROM index_configs WHERE index_config_id=?", (index_id,)).fetchone())
+            return dict(db.execute("SELECT * FROM index_configs WHERE index_config_id=?", (index_id,)).fetchone())
 
     def for_ingestion(self, kb_id):
         with connect(self.database, rows=True) as connection:
@@ -177,6 +208,14 @@ class Indexes:
             alias_name=alias, collection_name=collection,
         )))
         self.client.update_collection_aliases(actions)
+
+    def remove_alias(self, kb_id, collection):
+        alias = self.alias(kb_id)
+        if any(entry.alias_name == alias and entry.collection_name == collection
+               for entry in self.client.get_aliases().aliases):
+            self.client.update_collection_aliases([
+                models.DeleteAliasOperation(delete_alias=models.DeleteAlias(alias_name=alias)),
+            ])
 
     def chunks(self, config, kb_id, document_id, version_id):
         points = []

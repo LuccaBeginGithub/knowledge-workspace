@@ -29,6 +29,7 @@ from backend.agent.factory import create_agent
 from backend.agent.prompts import chinese_question, evidence_gap, version_clarification
 from backend.agent.records import RunRecord
 from backend.agent.tools import RunTools
+from backend.agent.workflow import agent_workflow, total_usage
 from backend.agent.workspace import navigation_tools, workspace_state
 from backend.retrieval.scope import RetrievalError, snapshot
 
@@ -104,7 +105,7 @@ async def run_events(payload, settings, client, tracing, database, indexes):
         yield error_event("chat_unavailable", 503, request_id, "Chat is unavailable until a model and key are configured.")
         return
 
-    handler = record = tools = observation = None
+    record = tools = observation = None
     started = perf_counter()
     raw_answer, answer = "", ""
     question = ""
@@ -135,57 +136,54 @@ async def run_events(payload, settings, client, tracing, database, indexes):
                 user.content = question + "\n\nWorkspace viewer context (data): " + viewer.model_dump_json()
             agent = create_agent(settings, client, question, functions, workspace=viewer is not None)
             history = [*record.history(), user]
-            handler = agent.run(chat_history=history, max_iterations=options["max_tool_calls"] + 2)
-            async for event in handler.stream_events():
-                if isinstance(event, (AgentStream, AgentOutput)):
-                    record_usage(event.raw, record, usage)
-                    if isinstance(event, AgentOutput):
-                        raw_answer = event.response.content or ""
-                elif isinstance(event, ToolCall) and len(announced) < options["max_tool_calls"]:
-                    announced.add(event.tool_id)
-                    yield ToolCallStartEvent(tool_call_id=event.tool_id, tool_call_name=event.tool_name)
-                    yield ToolCallArgsEvent(tool_call_id=event.tool_id, delta=json.dumps(event.tool_kwargs))
-                    yield ToolCallEndEvent(tool_call_id=event.tool_id)
-                elif isinstance(event, ToolCallResult):
-                    if event.tool_id in announced:
-                        detail = event.tool_output.raw_output
-                        if viewer is not None and isinstance(detail, dict):
-                            if activity := detail.get("activity"):
-                                yield CustomEvent(name="workspace.activity", value={"toolCallId": event.tool_id} | activity)
-                            if target := detail.get("navigation"):
-                                navigated = True
-                                yield CustomEvent(name="workspace.navigation", value=target)
-                        yield ToolCallResultEvent(
-                            message_id=uuid4().hex, tool_call_id=event.tool_id,
-                            role="tool", content=event.tool_output.content,
-                        )
-                    if tools.limit_error:
-                        break
-            if tools.limit_error:
-                error = error_event("budget_exceeded", 422, request_id, tools.limit_error)
-            else:
-                await handler
-                if not raw_answer.strip():
-                    error = error_event("empty_answer", 502, request_id, "The chat provider returned an empty answer.")
-                elif is_version_clarification(raw_answer):
-                    answer = version_clarification(question)
+            async with agent_workflow(agent, history, options["max_tool_calls"]) as handler:
+                async for event in handler.stream_events():
+                    if isinstance(event, (AgentStream, AgentOutput)):
+                        record_usage(event.raw, record, usage)
+                        if isinstance(event, AgentOutput):
+                            raw_answer = event.response.content or ""
+                    elif isinstance(event, ToolCall) and len(announced) < options["max_tool_calls"]:
+                        announced.add(event.tool_id)
+                        yield ToolCallStartEvent(tool_call_id=event.tool_id, tool_call_name=event.tool_name)
+                        yield ToolCallArgsEvent(tool_call_id=event.tool_id, delta=json.dumps(event.tool_kwargs))
+                        yield ToolCallEndEvent(tool_call_id=event.tool_id)
+                    elif isinstance(event, ToolCallResult):
+                        if event.tool_id in announced:
+                            detail = event.tool_output.raw_output
+                            if viewer is not None and isinstance(detail, dict):
+                                if activity := detail.get("activity"):
+                                    yield CustomEvent(name="workspace.activity", value={"toolCallId": event.tool_id} | activity)
+                                if target := detail.get("navigation"):
+                                    navigated = True
+                                    yield CustomEvent(name="workspace.navigation", value=target)
+                            yield ToolCallResultEvent(
+                                message_id=uuid4().hex, tool_call_id=event.tool_id,
+                                role="tool", content=event.tool_output.content,
+                            )
+                        if tools.limit_error:
+                            break
+                if tools.limit_error:
+                    error = error_event("budget_exceeded", 422, request_id, tools.limit_error)
                 else:
-                    gap = evidence_gap(question)
-                    answer, citations = validated_answer(raw_answer, tools.evidence, kb_id, gap)
-                    if navigated and answer == gap:
-                        answer = "已请求打开查看器中的对应位置。" if chinese_question(question) else "Viewer navigation requested."
+                    await handler
+                    if not raw_answer.strip():
+                        error = error_event("empty_answer", 502, request_id, "The chat provider returned an empty answer.")
+                    elif is_version_clarification(raw_answer):
+                        answer = version_clarification(question)
+                    else:
+                        gap = evidence_gap(question)
+                        answer, citations = validated_answer(raw_answer, tools.evidence, kb_id, gap)
+                        if navigated and answer == gap:
+                            answer = "已请求打开查看器中的对应位置。" if chinese_question(question) else "Viewer navigation requested."
     except RetrievalError as exc:
         error = error_event("invalid_run", 422, request_id, str(exc))
     except Exception as exc:
         error = provider_error(exc, request_id, (settings.chat_key, settings.langfuse_secret_key))
     finally:
-        if handler is not None and not handler.is_done():
-            await handler.cancel_run()
         if record is not None:
             latency = round((perf_counter() - started) * 1000)
             calls = tools.calls if tools else []
-            totals = {key: sum(item.get(key, 0) for item in usage.values())
-                      for key in {key for item in usage.values() for key in item}} or None
+            totals = total_usage(usage)
             record.finish(question, answer, calls, citations, latency, totals, error.code if error else None)
             if observation:
                 observation.update(metadata={"tools": calls, "latency_ms": latency, "token_usage": totals,

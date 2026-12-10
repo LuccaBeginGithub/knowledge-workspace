@@ -639,3 +639,87 @@ State: done
 Commands. `uv run --locked python -m unittest discover -s tests` exited 0 with 48 tests. `pnpm --dir frontend lint` and `WORKSPACE_BACKEND_URL=http://127.0.0.1:8003 pnpm --dir frontend build` exited 0. Playwright MCP ran the live and mocked walkthroughs. The build printed the existing CopilotKit notice about its own caller-identity-gated thread endpoints. The conversation picker uses the app's scoped conversation endpoints.
 
 Result: All mandatory Phase 4 checks passed. The disposable collections, alias and test servers were removed, and project Qdrant readiness returned HTTP 200. Browser captures, SQLite verification records and build logs are under `/tmp/knowledge-workspace-phase4.tvz5X3/`.
+
+## Phase 5, step 1, 2026-12-10
+
+State: done
+
+Result. The Lab resolves index IDs within the selected KB and intersects experiment searches with the frozen version manifest and ready membership in that index. The production resolver continues to use the active production collection. Offline tests cover foreign KBs, out-of-scope versions, arbitrary collection names, and rejection of an experiment index in a Copilot request before any provider call. Migration tests reopened a prior SQLite record with its index, notes and intact foreign keys. Direct LLM trials can store a null index reference.
+
+Decisions made. The builder offers the pinned Qwen3 embedding model and Phase 0 Qdrant BM25 sparse policy. The physical collections use 1,024-dimensional cosine dense vectors and BM25 with IDF. Search controls, the configured OpenRouter model and prompt guidance are trial inputs. Only one sparse recipe is configured, so there was no alternative sparse-only build to exercise.
+
+## Phase 5, step 2, 2026-12-10
+
+State: done
+
+Result. Preview and build share the sentence and Markdown-then-sentence paths. The preview reads canonical Markdown, returns ordered chunks and token distributions, and flags table fragments that have lost their header. Offline tests ruled out parser and embedding calls during preview. The structural fixture retained its headers, and the sentence split raised warnings. The live DJI original downloaded byte-for-byte after the Lab runs and promotion.
+
+## Phase 5, step 3, 2026-12-10
+
+State: done
+
+Commands. `HF_HUB_OFFLINE=1 PYTHONPATH=. uv run --locked python /tmp/knowledge-workspace-phase5.5KJf7e/preflight.py /tmp/knowledge-workspace-phase5.5KJf7e` exited 0. Both disposable collections supported the pinned named dense and sparse vectors. An identical chunk received different node IDs `b697c6da-a3c3-5c3c-aeb6-49dbcb788600` and `44ac964a-858e-5e56-a749-5f1ecaff7c1e`.
+
+| Experiment collection | Build job | Preview chunks | Ready Qdrant count | Frozen versions |
+| --- | --- | ---: | ---: | ---: |
+| `test_phase5_exp_t512_o0` | `ab132a49b7b8476b894023bc1f35c939` | 39 | 39 | 1 |
+| `test_phase5_exp_t128_o32` | `c1ad71a582a84a208c2110f8c85edc5a` | 140 | 140 | 1 |
+
+Result. Both jobs initially failed when the worker passed a SQLite row into the chunker. Converting it to a mapping fixed the failure. Playwright retried both original jobs, and each reached Ready on attempt 2 after exact per-version and aggregate Qdrant validation. A Markdown source queued after both builds appeared in production, bringing its total to 65 points. Both experiments still contained only DJI version `60eaeae0029441a5b89afeb7c4d8f031`. `PYTHONPATH=. uv run --locked python /tmp/knowledge-workspace-phase5.5KJf7e/verify.py` exited 0, confirming exact live counts and disjoint node IDs, the unchanged original PDF, and a query for the later source that returned its version only in production.
+
+Result. Playwright confirmed deletion of the 128/32 experiment. Qdrant confirmed the collection was removed. The production pointer and all three ranked IDs, scores and passages stayed identical. Saved comparisons retained the deleted experiment's evidence. Offline tests interrupted deletion and retried successfully, rejected production deletion, and checked that confirmed source deletion invalidated dependent indexes while preserving their original manifests.
+
+Decisions made. Promotion rebuilds the entire current ready and archived corpus with the selected recipe, then publishes a new production config. The selected Lab collection keeps its frozen membership. Playwright cancelled the prompt with zero activation requests, then confirmed job `14e5fa53ac0f46be8cab54437962849d`. It reached Ready with 40 points across two versions. The alias and SQLite pointer both selected new production config `c33d3128482853e0a9018030efc06dcc`. The 512/0 experiment still had its original 39 points and one version. Offline tests verified rejection without confirmation, alias rollback after a forced publication failure, retry and subsequent ingestion into the promoted config.
+
+## Phase 5, step 4, 2026-12-10
+
+State: done
+
+Result. Search Test uses the existing dense, BM25 and native RRF retrieval path. Its inclusive threshold applies to ranked scores within the selected mode. A threshold of 999 returned no results in Playwright. Clearing it restored rank 1. Offline tests verified threshold equality, top-k clamping and scope across all three modes. A mocked clock returned 125 ms. Search time includes query encoding and retrieval. Context tokens count the retrieved passage text and its evidence labels with the index tokenizer. Fixed RAG reports the context it sends after applying the evidence budget. Agentic RAG records actual retrieval calls and counts their returned evidence separately from provider token usage.
+
+## Phase 5, step 5, 2026-12-10
+
+State: done
+
+Result. Live comparison `29965f8e696f4a909c4f28de8255f5a7` asked for the 2025-08-28 DJI Matrice 4 aircraft firmware. All three configurations ran keyword top-3 Retrieval Only. Their top hits came from page 1, with zero generative usage.
+
+| Configuration | Rank 1 score | Search latency (ms) | Context tokens |
+| --- | ---: | ---: | ---: |
+| Production, 256/0 | 76.58028 | 260.226 | 481 |
+| Experiment, 128/32 | 101.37293 | 259.363 | 376 |
+| Experiment, 512/0 | 56.758545 | 259.476 | 481 |
+
+Result. Live comparison `9c894b1f03dd4400b97c17e98568309b` used the same query. Fixed and Agentic RAG both returned `V14.03.00.09` with a verified citation to the exact DJI PDF version and page 1. Direct LLM reported insufficient knowledge. Offline tests covered an unavailable indexed trial alongside a successful direct trial, retrieval without a generative request, Direct LLM with no production index, current-run citations, and reopening saved comparisons in their original column order.
+
+| Mode | Actual retrieval | Context tokens | OpenRouter input / output tokens |
+| --- | --- | ---: | ---: |
+| Fixed RAG | One keyword search, top-3 | 481 | 512 / 128 |
+| Direct LLM | None | 0 | 35 / 330 |
+| Agentic RAG | `list_products`, `search_chunks`, `read_document`. Search used hybrid top-10. | 2,622 | 14,999 / 394 |
+
+Open issues. Hosted Langfuse verification is conditional on credentials, which are blank in this workspace. The application ran with tracing disabled. A fake client verified one observation per persisted trial with a shared comparison identifier and sanitized metrics.
+
+## Phase 5, step 6, 2026-12-10
+
+State: done
+
+Result. Playwright exercised the four Lab tabs, previews, build progress, failed jobs and retry, search, three-column comparison, delete and promotion confirmations, saved history and notes. The saved note “Fixed RAG cited page 1 during acceptance.” survived reopening the run. An intercepted empty catalog verified the loading indicator, empty index list and disabled build button. Lab navigation and history left the production setting unchanged. Only confirmed promotion changed it.
+
+## Phase 5, step 7, 2026-12-10
+
+State: done
+
+Commands. `uv run --locked python -m unittest discover -s tests` exited 0 with 54 tests. `pnpm --dir frontend lint` and `WORKSPACE_BACKEND_URL=http://127.0.0.1:8005 pnpm --dir frontend build` exited 0. The pre-commit hook reran the same unittest and lint checks successfully. The build emitted the existing CopilotKit caller-identity notice for its built-in thread endpoints. The app uses its own conversation endpoints.
+
+| Phase 5 requirement | Result |
+| --- | --- |
+| Chunking Preview | PASS |
+| Isolated Index Builder and frozen versions | PASS |
+| Index listing, safe deletion and confirmed promotion | PASS |
+| Search Test with ranks, scores, scope and measurements | PASS |
+| All four comparison modes | PASS |
+| Comparison records, history and editable notes | PASS |
+| Retrieval Lab UI and live workflows | PASS |
+| Tracing when configured | PASS with a fake client. Hosted verification awaits credentials. |
+
+Result. All mandatory Phase 5 criteria passed. The disposable Qdrant collections, alias and temporary servers were removed. Project Qdrant readiness at `http://127.0.0.1:6333/readyz` returned HTTP 200. The isolated SQLite data, live verification scripts, Playwright capture and logs are under `/tmp/knowledge-workspace-phase5.5KJf7e/`.

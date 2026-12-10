@@ -24,6 +24,7 @@ def initialize(data_dir: Path) -> Path:
     with connect(path) as connection:
         connection.executescript(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
     migrate_ingestion(path)
+    migrate_experiments(path)
     return path
 
 
@@ -42,3 +43,17 @@ def migrate_ingestion(path: Path):
         if database.execute("PRAGMA foreign_key_check").fetchone():
             raise sqlite3.IntegrityError("Ingestion schema migration would break a foreign key")
         database.execute("PRAGMA user_version = 2")
+
+
+def migrate_experiments(path: Path):
+    with connect(path) as database:
+        database.execute("BEGIN IMMEDIATE")
+        if database.execute("PRAGMA user_version").fetchone()[0] >= 5:
+            return
+        statements = Path(__file__).with_name("phase_5.sql").read_text(encoding="utf-8")
+        for statement in statements.split(";"):
+            if statement.strip():
+                database.execute(statement)
+        if database.execute("PRAGMA foreign_key_check").fetchone():
+            raise sqlite3.IntegrityError("Experiment schema migration would break a foreign key")
+        database.execute("PRAGMA user_version = 5")

@@ -31,7 +31,8 @@ def result(point, scope, eligible):
     }
 
 
-def search(indexes, scope, settings, query, mode, top_k, product_ids, document_ids, version_ids):
+def search(indexes, scope, settings, query, mode, top_k, product_ids, document_ids, version_ids, *,
+           score_threshold=None):
     if not query.strip():
         raise RetrievalError("Search needs a nonempty query.")
     rows = scope.select(product_ids=product_ids, document_ids=document_ids, version_ids=version_ids)
@@ -66,7 +67,8 @@ def search(indexes, scope, settings, query, mode, top_k, product_ids, document_i
     response = indexes.client.query_points(index["collection_name"], query_filter=filters, limit=limit,
                                             with_payload=True, **query_options)
     eligible = {row["version_id"]: row for row in rows}
-    return [result(point, scope, eligible) for point in response.points]
+    return [result(point, scope, eligible) for point in response.points
+            if score_threshold is None or point.score >= score_threshold]
 
 
 def expand(indexes, scope, node_id, direction, num_nodes, cap):

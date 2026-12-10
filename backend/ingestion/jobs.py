@@ -120,6 +120,8 @@ def run_one(runtime):
         }.get(get_job(runtime.database, job["kb_id"], job["job_id"])["state"], {
             "delete": "Document cleanup stopped before completion. Retry the deletion job.",
             "reindex": "The candidate index could not be rebuilt.",
+            "experiment_activate": "The experiment settings could not be activated.",
+            "experiment_delete": "The experiment collection could not be deleted. Retry the deletion job.",
         }.get(job["operation"], "The ingestion job could not be completed."))
         logger.warning("job_id=%s category=ingestion_failed", job["job_id"])
         with connect(runtime.database) as connection:

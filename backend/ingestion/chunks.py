@@ -1,6 +1,6 @@
 import re
 from functools import lru_cache, partial
-from itertools import pairwise
+from itertools import accumulate, pairwise
 from uuid import NAMESPACE_URL, uuid5
 
 from llama_index.core import Document
@@ -10,6 +10,7 @@ from llama_index.core.schema import NodeRelationship, TextNode
 from backend.ingestion.jobs import IngestionError
 from backend.ingestion.readers import headings
 from backend.ingestion.reader_tables import table_spans
+from backend.retrieval.sections import parse_markdown_sections
 
 HEADING_SEPARATOR = "\x1f"
 PAGE = re.compile(r"^<!-- page: (\d+) -->$", re.M)
@@ -103,26 +104,30 @@ def build_chunks(canonical, metadata, config, encode):
     _, separator, body = canonical[4:].partition("\n---\n") if canonical.startswith("---\n") else ("", "", "")
     body = body if separator else canonical
     source = Document(id_=metadata["document_id"], text=body)
-    parser = MarkdownNodeParser(header_path_separator=HEADING_SEPARATOR, include_prev_next_rel=False)
     size = config["chunk_size"]
     sentence = SentenceSplitter(chunk_size=size, chunk_overlap=config["chunk_overlap"], tokenizer=encode)
+    by_sentence = config.get("chunking_strategy") == "sentence"
+    if by_sentence:
+        sections = [(body, [])]
+        headings_by_line = parse_markdown_sections(canonical, metadata["version_id"])
+    else:
+        sections = list(markdown_sections(source))
     nodes = []
     cursor = len(canonical) - len(body)
-    for section in parser.get_nodes_from_documents([source]):
-        text = section.text
+    for text, path in sections:
         start = canonical.find(text, cursor)
         end = start + len(text) if start >= 0 else 0
         if end:
             cursor = end
-        path = section.metadata["header_path"].strip(HEADING_SEPARATOR).split(HEADING_SEPARATOR)
-        path = [part for part in path if part]
-        title = headings(text.splitlines()[0])
-        if title:
-            path.append(title[0][1])
-        for piece in _split_section(text, sentence, encode, size):
+        pieces = sentence.split_text(text) if by_sentence else _split_section(text, sentence, encode, size)
+        for piece in pieces:
             if len(encode(piece)) > size:
                 raise IngestionError("A chunk exceeds the index token limit.")
             offset, stop, page_start, page_end = _provenance(canonical, piece, max(start, 0), end)
+            if by_sentence:
+                line = canonical.count("\n", 0, offset) if offset is not None else -1
+                path = next((section.heading_path for section in reversed(headings_by_line)
+                             if section.start_line <= line < section.end_line), [])
             index = len(nodes)
             node_id = str(uuid5(NAMESPACE_URL, f'{config["index_config_id"]}/{metadata["version_id"]}/{index}'))
             nodes.append(TextNode(
@@ -145,3 +150,32 @@ def build_chunks(canonical, metadata, config, encode):
     if not nodes:
         raise IngestionError("The parsed document produced no chunks.")
     return nodes
+
+
+def markdown_sections(source):
+    parser = MarkdownNodeParser(header_path_separator=HEADING_SEPARATOR, include_prev_next_rel=False)
+    for section in parser.get_nodes_from_documents([source]):
+        text = section.text
+        path = [part for part in section.metadata["header_path"].split(HEADING_SEPARATOR) if part]
+        title = headings(text.splitlines()[0])
+        if title:
+            path.append(title[0][1])
+        yield text, path
+
+
+def table_header_warnings(canonical, nodes):
+    lines = canonical.splitlines(keepends=True)
+    positions = list(accumulate(map(len, lines), initial=0))
+    warnings = []
+    for start, end in table_spans(canonical):
+        header = lines[start].strip()
+        rows = [line.strip() for line in lines[start + 2:end]]
+        if not rows:
+            continue
+        for node in nodes:
+            left, right = node.metadata["start_offset"], node.metadata["end_offset"]
+            overlap = left is not None and right is not None and left < positions[end] and right > positions[start + 2]
+            if header not in node.text and (overlap or any(row and row in node.text for row in rows)):
+                warnings.append({"chunk_index": node.metadata["chunk_index"], "table_line": start,
+                                 "message": "A table fragment is missing its header."})
+    return warnings
