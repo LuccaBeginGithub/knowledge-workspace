@@ -10,6 +10,7 @@ def create_agent(settings, client, question, tools):
         model=settings.model_name,
         api_key=settings.chat_key,
         temperature=config["temperature"],
+        max_tokens=config["max_output_tokens"],
         timeout=config["max_run_seconds"],
         max_retries=0,
         is_function_calling_model=True,

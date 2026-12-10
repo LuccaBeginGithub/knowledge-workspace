@@ -520,7 +520,7 @@ Open issues: Langfuse was unconfigured for the acceptance run. The local run rec
 
 ## Phase 3, step 7, 2026-12-10
 
-State: blocked
+State: done
 
 Commands: `uv sync --locked`, `pnpm --dir frontend lint`, `pnpm --dir frontend build` and `uv run --locked python -m unittest discover -s tests` passed. The unittest count is 41. Playwright MCP ran the current Copilot against the three previously approved DJI sources in an isolated index. The disposable backend, Qdrant collection and alias were removed after verification. Project Qdrant readiness remained HTTP 200. Browser evidence and the temporary run log are under `/tmp/knowledge-workspace-phase3.5LkzO0/`.
 
@@ -530,7 +530,28 @@ Commands: `uv sync --locked`, `pnpm --dir frontend lint`, `pnpm --dir frontend b
 | Exact firmware identifier | PASS | `search_chunks` in keyword mode returned node `3a734e4f-de04-50d8-a891-6853b42f09ae` and cited V13.01.00.10 as the aircraft firmware version. |
 | English question over Chinese evidence | PASS | `search_chunks` in semantic mode followed by product and document lookups retrieved the Chinese specification and cited the 1219 g value in English. |
 | Exhaustive specification list | PASS | Product and document lookups → `get_document_outline → read_section`. All 12 Dock 2 general-table labels were returned in source order with a verified section citation. |
-| Genuine file-version comparison | BLOCKED | The real sources have one available file version each. An offline mock compared the active and explicitly authorized archived versions and returned two verified citations. |
+| Genuine file-version comparison | PASS | Playwright compared all seven fields on v1 page 1 and v2 page 1. It identified and independently cited the 2025-08-28 historical entry on v2 page 6. A separate run with default scope denied an explicit v1 read. |
 | Question outside the documents | PASS | Hybrid and keyword search, outline and section reads returned an explicit gap about the serial number of an individual Dock 2 unit. |
 
-Needs owner: Two genuine versions of the same DJI source for the live comparison.
+The follow-up ran Playwright MCP against the existing Copilot with live OpenRouter, the app's document-version endpoints and isolated storage and Qdrant indexing. The two unchanged originals were uploaded through `POST /documents/upload` and `POST /documents/{document_id}/versions` with confirmation. Both jobs reached Ready under document `49cecb4c5f16475cb482d61ce8825bff`. Downloads from the version-specific original endpoints matched the input bytes. The default original endpoint returned v2. [Official v1 PDF](https://dl.djicdn.com/downloads/DJI_Matrice_4_Series/20250828/DJI_Matrice_4_Series_Release_Notes_CN.pdf) · [Official v2 PDF](https://dl.djicdn.com/downloads/DJI_Matrice_4_Series/20260507/DJI_Matrice_4_Series_Release_Notes_CN.pdf)
+
+| File version | Version ID and state | Pages | Indexed chunks | SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| v1, 2025-08-28 | `49cecb4c5f16475cb482d61ce8825bff`, archived | 8 | 64 | `1600fda799f92912d1b9a3b563e6e649864a39c07aeaf9fcc5453837868b75a8` |
+| v2, 2026-05-07 | `8d11f13b61fb4ac292a7ef9d24fc8abc`, active | 13 | 104 | `9d1c8d614dc05deecc3f57cbde373a0835691519b3ba1d40cf8fc9347887c678` |
+
+The Chinese comparison run explicitly authorized v1 in `/workspace?historyVersionId=…`. Its tool path was `list_products → list_documents` twice → `get_document_outline` for each version → `read_section` for each first page → v2-only `search_chunks` in keyword mode using the date read from v1. The answer matched both dates and all 14 version values. It identified four changed and three unchanged fields and confirmed the seven v1 values also appear in the historical v2 entry. The question named the fields but supplied no expected values or historical page number.
+
+| Verified citation | Source | Evidence checked against the stored content |
+| --- | --- | --- |
+| C1 | v1, page 1 | E1, section `2b0352508add5c318f935b3c507919c6`, Markdown lines `[9, 43)` |
+| C2 | v2, page 1 | E2, section `25ed8377102e5835b3005371fb537055`, Markdown lines `[9, 43)` |
+| C3 | v2, page 6 | E3, Qdrant node `0e05551e-452b-5d6d-9a18-9f3f791b7cb7`, first keyword hit |
+
+All three browser citation URLs returned HTTP 200 and served Markdown for their recorded versions. In a separate run at `/workspace`, `list_documents(include_versions=true)` exposed only v2, an explicit v1 read returned `Document version is unavailable in this run.`, and all retrieved excerpts and citations belonged to v2. The historical release remained answerable from that file.
+
+Decisions made. The fresh verification KB had no product registry rows. The first v1 upload rejected the supplied product ID, then the normal retry succeeded after the product was registered. Initial Copilot runs retrieved the expected sections and the correct page 6 chunk but returned empty or truncated answers. Direct chunk inspection confirmed the expected facts were indexed. The pinned OpenRouter adapter used a 256-token output default. The app now explicitly requests 2,048 output tokens per completion through `config.yaml`, leaving the tool, evidence and time budgets in place. The mocked transport asserts the outgoing limit. Both live comparison prompts completed after the change.
+
+Commands: `uv run --locked python -m unittest discover -s tests` exited 0 with 41 tests. `pnpm --dir frontend lint` exited 0. The source and citation assertions in `uv run --locked python "$compare_dir/verify_result.py" "$compare_dir"` exited 0. The persisted comparison record `3afce940b32f4da2ae98f849a5b54e1a` used `deepseek/deepseek-v4.1-flash-1017`, recorded eight calls, 13,552 ms and 31,108 total provider tokens. Browser and database evidence is in `/tmp/knowledge-workspace-phase3-compare.qHXri2/`. The temporary servers stopped, the test Qdrant collection and alias were removed, and Qdrant readiness returned HTTP 200.
+
+All mandatory Phase 3 acceptance criteria passed.

@@ -12,5 +12,6 @@ retrieval: {default_mode: hybrid, default_top_k: 5, max_top_k: 30, dense_candida
   fusion_mode: rrf, reranking: false, auto_expansion: false}
 context_expansion: {default_num_nodes: 1, max_num_nodes: 5}
 document_read: {max_chars_per_call: 12000}
-agent: {temperature: 0.1, max_tool_calls: 10, max_run_seconds: 120, evidence_token_budget: 16000}
+agent: {temperature: 0.1, max_tool_calls: 10, max_run_seconds: 120, evidence_token_budget: 16000,
+  max_output_tokens: 2048}
 observability: {langfuse_enabled: true}

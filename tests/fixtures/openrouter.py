@@ -43,6 +43,7 @@ def mock_chat(request, *, mode=None, delay=0):
     payload = json.loads(request.content)
     assert request.url.path.endswith("/chat/completions")
     assert payload["temperature"] == 0.1 and payload["stream"]
+    assert payload["max_tokens"] == 2048
     assert {tool["function"]["name"] for tool in payload["tools"]} == TOOLS
     results = [item for item in payload["messages"] if item["role"] == "tool"]
     if mode == "429" or (mode == "late-429" and results):
