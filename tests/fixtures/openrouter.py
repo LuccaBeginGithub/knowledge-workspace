@@ -98,5 +98,12 @@ def mock_chat(request, *, mode=None, delay=0):
         }]} for index in range(12 if mode == "parallel" else 1)]
         finish = "tool_calls"
     return httpx.Response(
-        200, headers={"Content-Type": "text/event-stream"}, stream=Frames(deltas, finish, len(results), delay),
+        200, headers={"Content-Type": "text/event-stream"},
+        stream=Frames(
+            ([{"role": "assistant", "reasoning": "Original provider reasoning ",
+               "reasoning_details": [{"type": "reasoning.text", "text": "Original provider reasoning "}]},
+              {"reasoning_content": f"continues. {TEST_KEY}"}] + deltas
+             if mode == "trace" else deltas),
+            finish, len(results), delay,
+        ),
     )

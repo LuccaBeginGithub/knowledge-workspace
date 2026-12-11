@@ -29,6 +29,7 @@ from backend.agent.factory import create_agent
 from backend.agent.prompts import chinese_question, evidence_gap, version_clarification
 from backend.agent.records import RunRecord
 from backend.agent.tools import RunTools
+from backend.agent.trace import capture_calls, run_trace
 from backend.agent.workflow import agent_workflow, total_usage
 from backend.agent.workspace import navigation_tools, workspace_state
 from backend.retrieval.scope import RetrievalError, snapshot
@@ -99,6 +100,7 @@ def record_usage(raw, record, usage):
 
 async def run_events(payload, settings, client, tracing, database, indexes):
     request_id = uuid4().hex
+    message_id = uuid4().hex
     run = {"thread_id": payload.thread_id, "run_id": payload.run_id}
     yield RunStartedEvent(**run, protocol_version="1.0")
     if not settings.chat_configured:
@@ -110,6 +112,7 @@ async def run_events(payload, settings, client, tracing, database, indexes):
     raw_answer, answer = "", ""
     question = ""
     citations, usage = [], {}
+    llm_calls, tool_results = [], []
     error = None
     announced = set()
     navigated = False
@@ -129,7 +132,7 @@ async def run_events(payload, settings, client, tracing, database, indexes):
         tools = RunTools(scope, settings, indexes)
         options = settings.parameters["agent"]
         remaining = max(0, options["max_run_seconds"] - (perf_counter() - started))
-        async with asyncio.timeout(remaining):
+        async with asyncio.timeout(remaining), capture_calls(llm_calls):
             functions = tools.functions()
             if viewer is not None:
                 functions.extend(tools.register(tool) for tool in navigation_tools(scope, settings.data_dir, viewer))
@@ -148,6 +151,8 @@ async def run_events(payload, settings, client, tracing, database, indexes):
                         yield ToolCallArgsEvent(tool_call_id=event.tool_id, delta=json.dumps(event.tool_kwargs))
                         yield ToolCallEndEvent(tool_call_id=event.tool_id)
                     elif isinstance(event, ToolCallResult):
+                        tool_results.append({"id": event.tool_id, "name": event.tool_name,
+                                             "content": event.tool_output.content})
                         if event.tool_id in announced:
                             detail = event.tool_output.raw_output
                             if viewer is not None and isinstance(detail, dict):
@@ -177,6 +182,9 @@ async def run_events(payload, settings, client, tracing, database, indexes):
                             answer = "已请求打开查看器中的对应位置。" if chinese_question(question) else "Viewer navigation requested."
     except RetrievalError as exc:
         error = error_event("invalid_run", 422, request_id, str(exc))
+    except asyncio.CancelledError:
+        error = error_event("connection_closed", 499, request_id, "The chat connection closed before the run finished.")
+        raise
     except Exception as exc:
         error = provider_error(exc, request_id, (settings.chat_key, settings.langfuse_secret_key))
     finally:
@@ -184,7 +192,11 @@ async def run_events(payload, settings, client, tracing, database, indexes):
             latency = round((perf_counter() - started) * 1000)
             calls = tools.calls if tools else []
             totals = total_usage(usage)
-            record.finish(question, answer, calls, citations, latency, totals, error.code if error else None)
+            trace = {"run_id": payload.run_id} | run_trace(
+                llm_calls, tool_results, error.message if error else None,
+                (settings.chat_key, settings.langfuse_secret_key, settings.langfuse_public_key),
+            )
+            record.finish(message_id, question, answer, calls, citations, latency, totals, error.code if error else None, trace)
             if observation:
                 observation.update(metadata={"tools": calls, "latency_ms": latency, "token_usage": totals,
                                              "error": error.code if error else None})
@@ -192,12 +204,16 @@ async def run_events(payload, settings, client, tracing, database, indexes):
             observation.end()
 
     if error:
+        if record is not None:
+            yield CustomEvent(name="workspace.trace", value={
+                "messageId": message_id, "questionId": payload.messages[-1].id, "error": trace["error"],
+            })
         yield error
         return
-    message_id = uuid4().hex
     yield TextMessageStartEvent(message_id=message_id, role="assistant")
     for start in range(0, len(answer), 96):
         yield TextMessageContentEvent(message_id=message_id, delta=answer[start:start + 96])
     yield TextMessageEndEvent(message_id=message_id)
     yield StateSnapshotEvent(snapshot={"citation_message_id": message_id, "citations": citations})
+    yield CustomEvent(name="workspace.trace", value={"messageId": message_id})
     yield RunFinishedEvent(**run)

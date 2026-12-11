@@ -59,10 +59,10 @@ class AgentTests(unittest.TestCase):
         events = self.run_agent(payload=payload)
         self.assertEqual([event["type"] for event in events], [
             "RUN_STARTED", "TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END", "TOOL_CALL_RESULT",
-            "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "STATE_SNAPSHOT", "RUN_FINISHED",
+            "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "STATE_SNAPSHOT", "CUSTOM", "RUN_FINISHED",
         ])
         self.assertEqual(events[1]["toolCallName"], "read_document")
-        state = events[-2]["snapshot"]
+        state = events[-3]["snapshot"]
         self.assertEqual(state["citation_message_id"], events[5]["messageId"])
         self.assertEqual(state["citations"][0]["status"], "verified")
         self.assertEqual(events[6]["delta"], "The value is 42. [C1]")
@@ -92,6 +92,42 @@ class AgentTests(unittest.TestCase):
             self.assertEqual(events[-1]["metadata"]["requestId"], "fixture-rate-limit")
         with connect(self.db) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM messages WHERE error='rate_limited'").fetchone(), (2,))
+
+    def test_agent_traces_preserve_actual_wire_data_and_failed_attempts(self):
+        success = self.run_agent("trace")
+        failure = self.assert_failure("late-429", "rate_limited", 429)
+        success_id = success[-2]["value"]["messageId"]
+        failure_id = failure[-2]["value"]["messageId"]
+        self.assertEqual(success[-2]["name"], "workspace.trace")
+        self.assertEqual(success_id, success[-3]["snapshot"]["citation_message_id"])
+        app = create_app(self.settings)
+        with TestClient(app) as client:
+            urls = [f"/conversations/fixture-thread/messages/{identifier}/trace" for identifier in (success_id, failure_id)]
+            response, failed = [client.get(url).json() for url in urls]
+            self.assertEqual(client.get(urls[0] + "?kb_id=other").status_code, 404)
+            self.assertEqual(client.get(urls[0].replace("fixture-thread", "other")).status_code, 404)
+            history = client.get("/conversations/fixture-thread").json()
+        self.assertEqual([row["message_id"] for row in history if row["has_agent_trace"]], [success_id, failure_id])
+        self.assertTrue(all("agent_trace" not in row for row in history))
+        one, two = response["calls"]
+        self.assertEqual([item["role"] for item in one["messages"]], ["system", "user"])
+        self.assertIn("evidence", one["messages"][0]["content"])
+        self.assertEqual(one["messages"][1]["content"], RUN_INPUT["messages"][0]["content"])
+        self.assertEqual(one["reasoning"], "Original provider reasoning continues. [redacted]")
+        self.assertEqual(one["reasoning_details"][0]["text"], "Original provider reasoning ")
+        self.assertEqual(one["tool_calls"][0]["name"], "read_document")
+        tool_result, = response["tool_results"]
+        self.assertEqual(tool_result["id"], one["tool_calls"][0]["id"])
+        self.assertIn("The value is 42.", tool_result["content"])
+        self.assertEqual(two["messages"][-1]["content"], tool_result["content"])
+        self.assertIn("The value is 42.", two["output"])
+        self.assertEqual([one["usage"]["total_tokens"], two["usage"]["total_tokens"]], [16, 16])
+        self.assertEqual([call["http_status"] for call in failed["calls"]], [200, 429])
+        self.assertTrue(failed["calls"][0]["complete"])
+        self.assertIsNone(failed["calls"][1]["usage"])
+        self.assertEqual(failed["error"], failure[-1]["message"])
+        for secret in (TEST_KEY, RAW_BODY, "Authorization"):
+            self.assertNotIn(secret, json.dumps([response, failed]))
 
     def test_timeout_and_empty_answer(self):
         self.assert_failure("timeout", "timeout", 504)
@@ -157,7 +193,7 @@ class AgentTests(unittest.TestCase):
             payload = RUN_INPUT | {"messages": [{"id": "question", "role": "user", "content": question}]}
             events = self.run_agent("clarify", payload=payload)
             self.assertIn(prompt, next(event["delta"] for event in events if event["type"] == "TEXT_MESSAGE_CONTENT"))
-            self.assertEqual(events[-2]["snapshot"]["citations"], [])
+            self.assertEqual(events[-3]["snapshot"]["citations"], [])
         events = self.run_agent("uncited")
         self.assertIn("enough verified evidence", next(event["delta"] for event in events
                                                         if event["type"] == "TEXT_MESSAGE_CONTENT"))

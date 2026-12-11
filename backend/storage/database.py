@@ -25,6 +25,7 @@ def initialize(data_dir: Path) -> Path:
         connection.executescript(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
     migrate_ingestion(path)
     migrate_experiments(path)
+    migrate_agent_traces(path)
     return path
 
 
@@ -57,3 +58,10 @@ def migrate_experiments(path: Path):
         if database.execute("PRAGMA foreign_key_check").fetchone():
             raise sqlite3.IntegrityError("Experiment schema migration would break a foreign key")
         database.execute("PRAGMA user_version = 5")
+
+
+def migrate_agent_traces(path: Path):
+    with connect(path) as database:
+        database.execute("BEGIN IMMEDIATE")
+        if "agent_trace" not in {row[1] for row in database.execute("PRAGMA table_info(messages)")}:
+            database.execute("ALTER TABLE messages ADD COLUMN agent_trace TEXT")

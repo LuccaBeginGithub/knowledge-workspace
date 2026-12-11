@@ -37,14 +37,15 @@ class RunRecord:
             ).fetchall()
         return [ChatMessage(role=role, content=content) for role, content in rows if content]
 
-    def finish(self, question, answer, calls, citations, latency_ms, usage, error):
+    def finish(self, message_id, question, answer, calls, citations, latency_ms, usage, error, trace):
         with connect(self.database) as db:
             db.execute("INSERT INTO messages(message_id,conversation_id,role,content) VALUES (?,?,'user',?)",
                        (uuid4().hex, self.conversation_id, question))
             db.execute(
                 "INSERT INTO messages(message_id,conversation_id,role,content,tool_calls,citations,"
-                "model_requested,model_returned,latency_ms,token_usage,error) VALUES (?,?, 'assistant',?,?,?,?,?,?,?,?)",
-                (uuid4().hex, self.conversation_id, answer, json.dumps(calls, ensure_ascii=False),
+                "model_requested,model_returned,latency_ms,token_usage,error,agent_trace) "
+                "VALUES (?,?, 'assistant',?,?,?,?,?,?,?,?,?)",
+                (message_id, self.conversation_id, answer, json.dumps(calls, ensure_ascii=False),
                  json.dumps(citations, ensure_ascii=False), self.model, self.model_returned, latency_ms,
-                 json.dumps(usage) if usage is not None else None, error),
+                 json.dumps(usage) if usage is not None else None, error, json.dumps(trace, ensure_ascii=False)),
             )

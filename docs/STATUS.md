@@ -723,3 +723,13 @@ Commands. `uv run --locked python -m unittest discover -s tests` exited 0 with 5
 | Tracing when configured | PASS with a fake client. Hosted verification awaits credentials. |
 
 Result. All mandatory Phase 5 criteria passed. The disposable Qdrant collections, alias and temporary servers were removed. Project Qdrant readiness at `http://127.0.0.1:6333/readyz` returned HTTP 200. The isolated SQLite data, live verification scripts, Playwright capture and logs are under `/tmp/knowledge-workspace-phase5.5KJf7e/`.
+
+## Copilot run traces, 2026-12-10
+
+State: done
+
+Result. Agent Activity is attached to each new Copilot answer or failed attempt. Expanding it loads the SQLite trace for that response. The trace shows chronological provider calls, serialized input messages, output, selected tools, full tool results and provider token usage. Failed attempts stay visible after a retry or reload. Earlier runs can still show their saved tool summaries.
+
+Decisions made. Capture the serialized messages and streamed response fields at the existing OpenRouter HTTP client. The configured request, model and agent budgets remain the same. Trace storage excludes HTTP credentials and provider error bodies. It redacts configured API credentials if they appear in captured text.
+
+Verification. A live `deepseek/deepseek-v4.1-flash-1017` agent run returned reasoning on two of three calls. OpenRouter returned 60 and 38 reasoning characters with five and four structured reasoning details. LlamaIndex preserved those 98 characters as thinking deltas and blocks. The first call returned no reasoning. Playwright exercised a mocked HTTP 429 after a successful tool call, then inspected the full tool result and the successful retry. Both traces remained attached after reload. The offline suite passed all 55 tests. Frontend lint and TypeScript checks passed.

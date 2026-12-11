@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI
 
+from backend.agent.trace import trace_request, trace_response
 from backend.api.agent import router as agent_router
 from backend.api.conversations import router as conversations_router
 from backend.api.health import router as health_router
@@ -61,7 +62,10 @@ def create_app(
         try:
             async with (
                 httpx.AsyncClient(timeout=2, transport=health_transport) as health_client,
-                httpx.AsyncClient(transport=chat_transport, timeout=app.state.settings.parameters["agent"]["max_run_seconds"]) as chat_client,
+                httpx.AsyncClient(
+                    transport=chat_transport, timeout=app.state.settings.parameters["agent"]["max_run_seconds"],
+                    event_hooks={"request": [trace_request], "response": [trace_response]},
+                ) as chat_client,
             ):
                 app.state.health_client = health_client
                 app.state.chat_client = chat_client

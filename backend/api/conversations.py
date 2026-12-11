@@ -30,10 +30,24 @@ def conversation_messages(request: Request, thread_id: str, kb_id: KB = "default
                           (thread_id, kb_id)).fetchone()
         if chat is None:
             raise HTTPException(404, "Conversation not found.")
-        rows = db.execute("SELECT message_id,role,content,citations,tool_calls,error FROM messages "
+        rows = db.execute("SELECT message_id,role,content,citations,tool_calls,error,"
+                          "agent_trace IS NOT NULL AS has_agent_trace FROM messages "
                           "WHERE conversation_id=? ORDER BY rowid", (chat["conversation_id"],))
         messages = [dict(row) for row in rows]
     for message in messages:
         for key in ("citations", "tool_calls"):
             message[key] = json.loads(message[key] or "[]")
     return messages
+
+
+@router.get("/conversations/{thread_id}/messages/{message_id}/trace")
+def conversation_trace(request: Request, thread_id: str, message_id: str, kb_id: KB = "default"):
+    with connect(request.app.state.database, read_only=True) as db:
+        record = db.execute(
+            "SELECT m.agent_trace FROM messages m JOIN conversations c USING(conversation_id) "
+            "WHERE c.thread_id=? AND c.kb_id=? AND m.message_id=? AND m.role='assistant'",
+            (thread_id, kb_id, message_id),
+        ).fetchone()
+    if record is None or record[0] is None:
+        raise HTTPException(404, "Agent trace not found.")
+    return json.loads(record[0])

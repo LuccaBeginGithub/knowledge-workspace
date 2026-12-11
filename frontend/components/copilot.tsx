@@ -4,6 +4,7 @@ import { CopilotKitProvider, useAgent, useCopilotKit } from "@copilotkit/react-c
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { agentId } from "../lib/runtime";
 import { api, apiUrl, errorText, kbId, useResource, type Activity, type Citation, type Target } from "../lib/workspace";
+import { ActivitySummaries, AgentActivity, type ActivityReference } from "./agent-activity";
 import { Button } from "./ui/button";
 import { ReadError } from "./workspace-controls";
 
@@ -16,7 +17,7 @@ type Props = {
 type Conversation = { thread_id: string; title: string | null };
 type Saved = {
   message_id: string; role: "user" | "assistant"; content: string | null; error: string | null;
-  citations: Citation[]; tool_calls: Activity[];
+  citations: Citation[]; tool_calls: Activity[]; has_agent_trace: 0 | 1;
 };
 type Availability = "loading" | "ready" | "disabled" | "error";
 
@@ -53,18 +54,31 @@ function Answer({ content, citations, onCitation }: {
     </button>)}</div>;
 }
 
-function activityList(activity: Record<string, Activity>) {
-  return <details className="agent-activity">
-    <summary>Agent activity {Object.keys(activity).length > 0 && `(${Object.keys(activity).length})`}</summary>
-    {Object.keys(activity).length === 0 && <p className="muted">No tool calls yet.</p>}
-    {Object.entries(activity).map(([id, item]) =>
-      <div className="tool-call" key={id}>
-        <div className="inline-between"><strong>{item.name}</strong>
-          {item.latency_ms !== undefined && <span>{item.latency_ms} ms</span>}</div>
-        <code>{JSON.stringify(item.arguments)}</code>
-        <span>{item.summary ?? (item.result_chars !== undefined ? `${item.result_chars} characters` : "Running…")}</span>
-      </div>)}
-  </details>;
+function restoredTurns(history: Saved[]) {
+  const messages: { id: string; role: Saved["role"]; content: string }[] = [];
+  const traces: Record<string, ActivityReference> = {};
+  const failures: Record<string, ActivityReference[]> = {};
+  let question: { id: string; content: string } | undefined;
+  let lastFailed = false;
+  for (const item of history) {
+    if (item.role === "user" && item.content) {
+      if (!lastFailed || question?.content !== item.content) {
+        question = { id: item.message_id, content: item.content };
+        messages.push({ ...question, role: "user" });
+      }
+      lastFailed = false;
+    } else if (item.role === "assistant") {
+      const reference = { messageId: item.message_id, hasTrace: Boolean(item.has_agent_trace), summaries: item.tool_calls };
+      lastFailed = Boolean(item.error);
+      if (lastFailed && question) {
+        (failures[question.id] ??= []).push(reference);
+      } else if (item.content) {
+        messages.push({ id: item.message_id, role: item.role, content: item.content });
+        traces[item.message_id] = reference;
+      }
+    }
+  }
+  return { messages, traces, failures, retry: lastFailed ? question : undefined };
 }
 
 function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, onThread }: Props & {
@@ -83,6 +97,8 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
   const [messages, setMessages] = useState(() => agent.messages);
   const [citations, setCitations] = useState<Record<string, Citation[]>>({});
   const [activity, setActivity] = useState<Record<string, Activity>>({});
+  const [traces, setTraces] = useState<Record<string, ActivityReference>>({});
+  const [failures, setFailures] = useState<Record<string, ActivityReference[]>>({});
   const log = useRef<HTMLDivElement>(null);
   const activeRun = useRef("");
 
@@ -108,6 +124,15 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
         ...current, [`${activeRun.current}:${event.toolCallId}`]: { name: event.toolCallName, arguments: {} },
       })),
       onCustomEvent: ({ event }) => {
+        if (event.name === "workspace.trace" && typeof event.value?.messageId === "string") {
+          const { messageId, questionId, error } = event.value;
+          const reference = { messageId, hasTrace: true };
+          if (typeof questionId === "string" && typeof error === "string") {
+            setFailures(current => ({ ...current, [questionId]: [...(current[questionId] ?? []), reference] }));
+          } else {
+            setTraces(current => ({ ...current, [messageId]: reference }));
+          }
+        }
         if (event.name === "workspace.activity" && typeof event.value?.toolCallId === "string") {
           const { toolCallId, ...item } = event.value;
           setActivity(current => ({ ...current, [`${activeRun.current}:${toolCallId}`]: item as Activity }));
@@ -136,23 +161,17 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
     setLoad({ id, pending: true });
     try {
       const history = id ? await api<Saved[]>(`conversations/${encodeURIComponent(id)}`) : [];
-      const shown: Saved[] = [];
-      for (const item of history) {
-        if (item.role === "user" && shown.at(-1)?.error && shown.at(-2)?.content === item.content) shown.splice(-2);
-        shown.push(item);
-      }
-      const next = shown.flatMap(item => item.content
-        ? [{ id: item.message_id, role: item.role, content: item.content }] : []);
-      agent.setMessages(next);
-      setMessages(next);
+      const restored = restoredTurns(history);
+      agent.setMessages(restored.messages);
+      setMessages(restored.messages);
       if (id) localStorage.setItem(savedThreadKey, id);
       else localStorage.removeItem(savedThreadKey);
-      setCitations(Object.fromEntries(shown.map(item => [item.message_id, readCitations(item.citations)])));
-      setActivity(Object.fromEntries(shown.flatMap(item => item.tool_calls.map((call, index) => [`${item.message_id}-${index}`, call]))));
-      const previous = shown.at(-2);
-      if (shown.at(-1)?.error && previous?.role === "user" && previous.content) {
+      setCitations(Object.fromEntries(history.map(item => [item.message_id, readCitations(item.citations)])));
+      setTraces(restored.traces);
+      setFailures(restored.failures);
+      if (restored.retry) {
         setError("The last request failed.");
-        setRetryQuestion({ id: previous.message_id, content: previous.content });
+        setRetryQuestion(restored.retry);
       }
       setLoad({ id });
     } catch (failure) {
@@ -178,6 +197,7 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
   async function run(question: { id: string; content: string }, retry = false) {
     if (!ready || running || !question.content.trim()) return;
     setError("");
+    setActivity({});
     setRetryQuestion(question);
     setRunning(true);
     setInput("");
@@ -237,13 +257,28 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
         const content = typeof message.content === "string" ? message.content
           : message.content?.flatMap(part => part.type === "text" ? [part.text] : []).join("");
         if (!content) return null;
-        return message.role === "user" ? <p className="user-message" key={message.id}>{content}</p>
-          : <Answer key={message.id} content={content} citations={citations[message.id]} onCitation={onCitation} />;
+        if (message.role === "user") return <div key={message.id}>
+          <p className="user-message">{content}</p>
+          {failures[message.id]?.map(reference => <div className="failed-turn" key={reference.messageId}>
+            <p className="chat-error">Agent run failed.</p>
+            <AgentActivity reference={reference} thread={thread} />
+          </div>)}
+        </div>;
+        const reference = traces[message.id];
+        return <div className="assistant-turn" key={message.id}>
+          <Answer content={content} citations={citations[message.id]} onCitation={onCitation} />
+          {reference && <AgentActivity reference={reference} thread={thread} />}
+        </div>;
       })}
-      {running && <p role="status">Copilot is responding…</p>}
+      {running && <div>
+        <p role="status">Copilot is responding…</p>
+        {Object.keys(activity).length > 0 && <details className="agent-activity">
+          <summary>Agent activity</summary>
+          <ActivitySummaries items={Object.values(activity)} />
+        </details>}
+      </div>}
       {error && <ReadError message={error} retry={retryQuestion && !running ? () => void run(retryQuestion, true) : undefined} />}
     </div>
-    {activityList(activity)}
     <form className="composer" onSubmit={send}>
       <label htmlFor="chat-input" className="sr-only">Message Copilot</label>
       <textarea id="chat-input" value={input} onChange={event => setInput(event.target.value)}

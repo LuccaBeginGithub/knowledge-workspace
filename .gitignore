@@ -1,5 +1,12 @@
 .env
+.env.*
+!.env.example
 data/
+data-*/
+results/
+secrets/
+*.pem
+*.key
 .venv/
 __pycache__/
 node_modules/
