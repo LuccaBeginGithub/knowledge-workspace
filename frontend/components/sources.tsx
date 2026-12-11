@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
-import { api, apiUrl, errorText, isPending, postJson, readResponse, useResource, type Job, type Product, type Source } from "../lib/workspace";
+import { api, apiUrl, errorText, isPending, postJson, readResponse, type Job, type Source } from "../lib/workspace";
 import { Button } from "./ui/button";
 import { Dialog, ReadError } from "./workspace-controls";
 
@@ -13,21 +13,6 @@ const duplicateMessages: Record<string, string> = {
   source_exists: "This URL is already in the workspace.",
 };
 
-function ProductPicker({ products, selected, onChange }: {
-  products: Product[];
-  selected: string[];
-  onChange: (ids: string[]) => void;
-}) {
-  return <fieldset className="product-picker"><legend>Products</legend>
-    {products.length ? products.map(product =>
-      <label key={product.product_id}><input type="checkbox" checked={selected.includes(product.product_id)}
-        onChange={event => onChange(event.target.checked
-          ? [...selected, product.product_id]
-          : selected.filter(id => id !== product.product_id))} /> {product.name}</label>)
-      : <small>Create a product in Settings to assign it here.</small>}
-  </fieldset>;
-}
-
 type Props = {
   sources: Source[];
   selected: string | null;
@@ -37,16 +22,12 @@ type Props = {
 };
 
 export function Sources({ sources, selected, jobs, reloadJobs, onOpen }: Props) {
-  const registry = useResource<Product[]>(apiUrl("products"));
   const [mode, setMode] = useState<"file" | "url">("file");
   const [file, setFile] = useState<File | null>(null);
   const [url, setUrl] = useState("");
   const [version, setVersion] = useState("v1");
-  const [products, setProducts] = useState<string[]>([]);
   const [target, setTarget] = useState<Source | null>(null);
   const [deleting, setDeleting] = useState<Source | null>(null);
-  const [conflict, setConflict] = useState<Job | null>(null);
-  const [conflictProducts, setConflictProducts] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
@@ -85,13 +66,12 @@ export function Sources({ sources, selected, jobs, reloadJobs, onOpen }: Props) 
     event.preventDefault();
     void act(async () => {
       if (mode === "url") {
-        await postJson("documents/url", { url: url.trim(), version, product_ids: products.length ? products : null });
+        await postJson("documents/url", { url: url.trim(), version });
         setUrl("");
       } else if (file) {
         const form = new FormData();
         form.set("file", file);
         form.set("version", version);
-        products.forEach(id => form.append("product_ids", id));
         if (target) form.set("confirmed", "true");
         const path = target ? `documents/${target.document_id}/versions` : "documents/upload";
         const queued = await api<Job>(path, { method: "POST", body: form });
@@ -108,10 +88,6 @@ export function Sources({ sources, selected, jobs, reloadJobs, onOpen }: Props) 
     });
   }
 
-  function handleConflict(job: Job) {
-    setConflictProducts(job.result?.product_ids ?? []);
-    setConflict(job);
-  }
 
   return <div className="pane-scroll source-body">
     <div className="switcher" aria-label="Source format">
@@ -132,11 +108,6 @@ export function Sources({ sources, selected, jobs, reloadJobs, onOpen }: Props) 
         placeholder="https://…" required /></label>}
       <label className="field version-field">Version<input value={version} onChange={event => setVersion(event.target.value)}
         required pattern="v[1-9][0-9]*" placeholder="v2" /></label>
-      {registry.loading && <p role="status">Loading products…</p>}
-      {registry.error && <ReadError message={registry.error} retry={registry.reload} />}
-      {registry.data && <details><summary>Product selection{products.length ? ` (${products.length})` : ""}</summary>
-        <ProductPicker products={registry.data} selected={products} onChange={setProducts} />
-      </details>}
       <Button type="submit" disabled={busy || !version || !(mode === "file" ? file : url.trim())}>
         {target ? "Confirm new version" : mode === "file" ? "Upload source" : "Add URL"}
       </Button>
@@ -166,8 +137,8 @@ export function Sources({ sources, selected, jobs, reloadJobs, onOpen }: Props) 
           {isPending(job) && <progress aria-label="Job progress" max={100} value={job.progress || 0} />}
           {job.error && <p className="error">{job.error}</p>}
           {job.state === "Failed" && <Button variant="outline" size="sm" disabled={busy} onClick={() =>
-            job.result?.requires_confirmation ? handleConflict(job) : void act(() => postJson(`jobs/${job.job_id}/retry`))}>
-            {job.result?.requires_confirmation ? "Confirm products" : "Retry job"}
+            void act(() => postJson(`jobs/${job.job_id}/retry`))}>
+            Retry job
           </Button>}
           {job.state === "Skipped" && job.result?.reason && <div className="stack">
             <p>{duplicateMessages[job.result.reason]}</p>
@@ -185,16 +156,6 @@ export function Sources({ sources, selected, jobs, reloadJobs, onOpen }: Props) 
           await fetch(apiUrl(`documents/${deleting.document_id}`, { confirmed: "true" }), { method: "DELETE" }).then(readResponse);
           setDeleting(null);
         })}>Delete source</Button></div>
-      {error && <ReadError message={error} />}
-    </Dialog>}
-    {conflict && <Dialog title="Confirm products" onClose={() => setConflict(null)}>
-      <p>Confirm or change the products for this source, then retry the import.</p>
-      <ProductPicker products={registry.data ?? []} selected={conflictProducts} onChange={setConflictProducts} />
-      <div className="dialog-actions"><Button variant="outline" onClick={() => setConflict(null)}>Cancel</Button>
-        <Button disabled={busy || conflictProducts.length === 0} onClick={() => void act(async () => {
-          await postJson(`jobs/${conflict.job_id}/retry`, { product_ids: conflictProducts });
-          setConflict(null);
-        })}>Confirm and retry</Button></div>
       {error && <ReadError message={error} />}
     </Dialog>}
   </div>;

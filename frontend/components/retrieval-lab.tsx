@@ -15,7 +15,7 @@ function defaultSearch(catalog: Catalog, position = 0): SearchSettings {
   const ready = catalog.indexes.filter(item => item.status === "ready");
   return { index_config_id: ready[position]?.index_config_id ?? catalog.active_index_config_id,
     mode: "hybrid", top_k: Math.min(5, catalog.choices.max_top_k), score_threshold: null,
-    product_ids: null, document_ids: null, version_ids: null };
+    document_ids: null, version_ids: null };
 }
 
 function IndexManager({ catalog, jobs, reloadJobs }: { catalog: Catalog; jobs: Job[]; reloadJobs: () => void }) {

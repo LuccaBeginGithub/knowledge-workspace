@@ -22,11 +22,6 @@ Version = Annotated[str, Field(pattern=VERSION.pattern)]
 class URLInput(BaseModel):
     url: str = Field(min_length=1, max_length=4096)
     version: Version = "v1"
-    product_ids: list[str] | None = None
-
-
-class RetryInput(BaseModel):
-    product_ids: list[str] | None = None
 
 
 class ReindexInput(BaseModel):
@@ -56,7 +51,7 @@ def submit(request, kb_id, operation, parameters):
     return {"job_id": job_id, "state": "Pending"}
 
 
-def upload(request, kb_id, file, version, product_ids, doc_id=None):
+def upload(request, kb_id, file, version, doc_id=None):
     if not VERSION.fullmatch(version):
         raise HTTPException(422, "Use an explicit file version such as v1 or v2")
     filename = file.filename or ""
@@ -75,7 +70,7 @@ def upload(request, kb_id, file, version, product_ids, doc_id=None):
     target = stage_path(settings.data_dir, job_id)
     limit = settings.parameters["parsing"]["max_file_size_mb"] * 1024 * 1024
     parameters = dict(filename=filename, extension=extension, version=version,
-                      product_ids=product_ids, document_id=doc_id)
+                      document_id=doc_id)
     try:
         parameters["raw_hash"] = atomic_write(target, iter(lambda: file.file.read(BLOCK_SIZE), b""), limit,
                                               hash_bytes=True)
@@ -93,8 +88,8 @@ def upload(request, kb_id, file, version, product_ids, doc_id=None):
 @router.post("/documents/upload", status_code=202)
 async def upload_document(request: Request, file: Annotated[UploadFile, File()],
                           version: Annotated[str, Form()] = "v1",
-                          product_ids: Annotated[list[str] | None, Form()] = None, kb_id: KB = "default"):
-    job = await run_in_threadpool(upload, request, kb_id, file, version, product_ids)
+                          kb_id: KB = "default"):
+    job = await run_in_threadpool(upload, request, kb_id, file, version)
     request.app.state.ingestion_wake.set()
     return job
 
@@ -107,10 +102,10 @@ async def add_url(request: Request, payload: URLInput, kb_id: KB = "default"):
 @router.post("/documents/{document_id}/versions", status_code=202)
 async def upload_version(request: Request, document_id: str, file: Annotated[UploadFile, File()],
                          version: Annotated[str, Form()], confirmed: Annotated[bool, Form()],
-                         product_ids: Annotated[list[str] | None, Form()] = None, kb_id: KB = "default"):
+                         kb_id: KB = "default"):
     if not confirmed:
         raise HTTPException(409, "Confirm the new file version")
-    job = await run_in_threadpool(upload, request, kb_id, file, version, product_ids, document_id)
+    job = await run_in_threadpool(upload, request, kb_id, file, version, document_id)
     request.app.state.ingestion_wake.set()
     return job
 
@@ -131,11 +126,11 @@ def list_jobs(request: Request, kb_id: KB = "default", limit: Annotated[int, Que
 
 
 @router.post("/jobs/{job_id}/retry", status_code=202)
-async def retry_job(request: Request, job_id: str, payload: RetryInput | None = None, kb_id: KB = "default"):
+async def retry_job(request: Request, job_id: str, kb_id: KB = "default"):
     settings = request.app.state.settings
     try:
         retried = jobs.retry(request.app.state.database, kb_id, job_id,
-                             settings.parameters["ingestion"]["retry_count"], payload.product_ids if payload else None)
+                             settings.parameters["ingestion"]["retry_count"])
     except IngestionError as error:
         raise HTTPException(409, str(error)) from None
     if not retried:

@@ -20,3 +20,5 @@ ALTER TABLE ingestion_jobs ADD COLUMN request_json TEXT NOT NULL DEFAULT '{}';
 ALTER TABLE ingestion_jobs ADD COLUMN result_json TEXT;
 CREATE INDEX IF NOT EXISTS documents_kb_url ON documents(kb_id, canonical_url);
 CREATE INDEX IF NOT EXISTS ingestion_jobs_state ON ingestion_jobs(state, created_at);
+
+CREATE UNIQUE INDEX documents_title ON documents(kb_id, name);

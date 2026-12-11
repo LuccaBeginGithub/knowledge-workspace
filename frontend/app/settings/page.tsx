@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Dialog, ReadError } from "../../components/workspace-controls";
-import { apiUrl, errorText, isPending, postJson, useJobs, useResource, type Job, type Product } from "../../lib/workspace";
+import { apiUrl, errorText, isPending, postJson, useJobs, useResource, type Job } from "../../lib/workspace";
 
 type IndexSettings = {
   index_config_id: string | null;
@@ -13,53 +13,6 @@ type IndexSettings = {
   chunk_sizes: number[];
   chunk_overlaps: number[];
 };
-
-function ProductEditor({ item, products, onSaved }: { item?: Product; products: Product[]; onSaved: () => void }) {
-  const [name, setName] = useState(item?.name ?? "");
-  const [aliases, setAliases] = useState(item?.aliases.join(", ") ?? "");
-  const [parent, setParent] = useState(item?.parent_product_id ?? "");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
-
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    setSaved(false);
-    try {
-      await postJson(item ? `products/${item.product_id}` : "products", {
-        name: name.trim(), aliases: aliases.split(",").map(alias => alias.trim()).filter(Boolean),
-        parent_product_id: parent || null,
-      }, item ? "PATCH" : "POST");
-      if (!item) {
-        setName("");
-        setAliases("");
-        setParent("");
-      }
-      setSaved(true);
-      onSaved();
-    } catch (failure) {
-      setError(errorText(failure));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return <form className="settings-form stack" onSubmit={save}>
-    <label className="field">Name<input value={name} onChange={event => setName(event.target.value)} required maxLength={200} /></label>
-    <label className="field">Aliases <small>(comma-separated)</small>
-      <input value={aliases} onChange={event => setAliases(event.target.value)} /></label>
-    <label className="field">Parent product<select value={parent} onChange={event => setParent(event.target.value)}>
-      <option value="">None</option>
-      {products.filter(product => product.product_id !== item?.product_id).map(product =>
-        <option key={product.product_id} value={product.product_id}>{product.name}</option>)}
-    </select></label>
-    <div className="inline"><Button size="sm" type="submit" disabled={busy || !name.trim()}>{item ? "Save product" : "Add product"}</Button>
-      {saved && <span role="status" className="muted">Saved</span>}</div>
-    {error && <ReadError message={error} />}
-  </form>;
-}
 
 function IndexEditor({ index, current, reloadJobs, onTracked }: {
   index: IndexSettings; current: Job | undefined; reloadJobs: () => void; onTracked: (id: string) => void;
@@ -107,7 +60,6 @@ function IndexEditor({ index, current, reloadJobs, onTracked }: {
 }
 
 export default function Settings() {
-  const registry = useResource<Product[]>(apiUrl("products"));
   const tracked = useJobs();
   const [jobId, setJobId] = useState<string>();
   const current = tracked.jobs?.find(job => job.job_id === jobId)
@@ -116,19 +68,6 @@ export default function Settings() {
   return <main className="settings">
     <h1>Settings</h1>
     <div className="settings-grid">
-      <section className="settings-panel stack"><h2>Product registry</h2>
-        {registry.loading && <p role="status">Loading products…</p>}
-        {registry.error && <ReadError message={registry.error} retry={registry.reload} />}
-        {registry.data && <>
-          {registry.data.length === 0 && <p className="muted">No products yet.</p>}
-          {registry.data.map(product => <details className="product-editor" key={product.product_id}>
-            <summary>{product.name}</summary><ProductEditor item={product} products={registry.data!} onSaved={registry.reload} />
-          </details>)}
-          <details className="product-editor"><summary>New product</summary>
-            <ProductEditor products={registry.data} onSaved={registry.reload} />
-          </details>
-        </>}
-      </section>
       <section className="settings-panel stack"><h2>Production index</h2>
         {index.loading && <p role="status">Loading index settings…</p>}
         {index.error && <ReadError message={index.error} retry={index.reload} />}

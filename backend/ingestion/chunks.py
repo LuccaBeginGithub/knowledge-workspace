@@ -105,7 +105,6 @@ def build_chunks(canonical, metadata, config, encode):
     body = body if separator else canonical
     source = Document(id_=metadata["document_id"], text=body)
     size = config["chunk_size"]
-    sentence = SentenceSplitter(chunk_size=size, chunk_overlap=config["chunk_overlap"], tokenizer=encode)
     by_sentence = config.get("chunking_strategy") == "sentence"
     if by_sentence:
         sections = [(body, [])]
@@ -114,12 +113,21 @@ def build_chunks(canonical, metadata, config, encode):
         sections = list(markdown_sections(source))
     nodes = []
     cursor = len(canonical) - len(body)
+    def prefix(path):
+        return " > ".join([metadata["title"], *path[-3:]]) + "\n\n"
+
     for text, path in sections:
         start = canonical.find(text, cursor)
         end = start + len(text) if start >= 0 else 0
         if end:
             cursor = end
-        pieces = sentence.split_text(text) if by_sentence else _split_section(text, sentence, encode, size)
+        paths = [item.heading_path for item in headings_by_line] if by_sentence else [path]
+        reserve = max((len(encode(prefix(p))) for p in paths), default=len(encode(prefix([]))))
+        available = size - reserve
+        if available <= config["chunk_overlap"]:
+            raise IngestionError("The document title and headings leave insufficient chunk space.")
+        sentence = SentenceSplitter(chunk_size=available, chunk_overlap=config["chunk_overlap"], tokenizer=encode)
+        pieces = sentence.split_text(text) if by_sentence else _split_section(text, sentence, encode, available)
         for piece in pieces:
             if len(encode(piece)) > size:
                 raise IngestionError("A chunk exceeds the index token limit.")
@@ -128,12 +136,18 @@ def build_chunks(canonical, metadata, config, encode):
                 line = canonical.count("\n", 0, offset) if offset is not None else -1
                 path = next((section.heading_path for section in reversed(headings_by_line)
                              if section.start_line <= line < section.end_line), [])
+            visible_body = CONTINUATION.sub("", PAGE.sub("", piece)).strip()
+            if not visible_body:
+                continue
+            indexed = prefix(path) + visible_body
+            if len(encode(indexed)) > size:
+                raise IngestionError("The prefixed chunk exceeds the configured token limit.")
             index = len(nodes)
             node_id = str(uuid5(NAMESPACE_URL, f'{config["index_config_id"]}/{metadata["version_id"]}/{index}'))
             nodes.append(TextNode(
-                id_=node_id, text=piece,
+                id_=node_id, text=indexed,
                 metadata=metadata | {
-                    "heading_path": path, "chunk_index": index,
+                    "raw_body": piece, "heading_path": path, "chunk_index": index,
                     "start_offset": offset, "end_offset": stop, "page_start": page_start, "page_end": page_end,
                     "index_config_id": config["index_config_id"], "previous_node_id": None, "next_node_id": None,
                 },

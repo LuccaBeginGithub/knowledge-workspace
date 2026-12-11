@@ -19,7 +19,6 @@ export type Catalog = {
   active_index_config_id: string | null;
   indexes: LabIndex[];
   versions: VersionOption[];
-  products: { product_id: string; name: string }[];
   choices: {
     chunk_sizes: number[]; chunk_overlaps: number[]; strategies: string[]; embedding_models: string[];
     sparse_models: string[]; llm_models: string[]; max_top_k: number;
@@ -42,7 +41,6 @@ export type SearchSettings = {
   mode: "hybrid" | "semantic" | "keyword";
   top_k: number;
   score_threshold: number | null;
-  product_ids: string[] | null;
   document_ids: string[] | null;
   version_ids: string[] | null;
 };

@@ -19,7 +19,6 @@ export type Version = {
   created_at: string;
 };
 
-export type Product = { product_id: string; name: string; aliases: string[]; parent_product_id: string | null };
 export type Job = {
   job_id: string;
   document_id: string | null;
@@ -28,7 +27,7 @@ export type Job = {
   state: string;
   progress: number;
   error: string | null;
-  result: { reason?: string; document_id?: string; requires_confirmation?: boolean; product_ids?: string[] } | null;
+  result: { reason?: string; document_id?: string; requires_confirmation?: boolean } | null;
 };
 
 export type Target = {

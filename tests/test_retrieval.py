@@ -16,7 +16,7 @@ from backend.agent.citations import validated_answer
 from backend.agent.prompts import chinese_question
 from backend.agent.tools import RunTools
 from backend.config import load_settings
-from backend.retrieval.scope import RetrievalError, product_family, snapshot
+from backend.retrieval.scope import RetrievalError, snapshot
 from backend.retrieval.search import expand, search
 from backend.retrieval.sections import parse_markdown_sections, read_page
 from backend.storage.database import connect, initialize
@@ -29,10 +29,6 @@ class ScopedRetrievalTests(unittest.TestCase):
         self.database = initialize(self.settings.data_dir)
         with connect(self.database) as db:
             db.execute("INSERT INTO knowledge_bases(kb_id,name) VALUES ('other','Other')")
-            db.executemany("INSERT INTO products(product_id,kb_id,name,parent_product_id) VALUES (?,'default',?,?)", [
-                ("series", "Matrice 4", None), ("model", "Matrice 4T", "series"),
-                ("sibling", "Matrice 4E", "series"), ("dock", "Dock", None),
-            ])
             db.execute("INSERT INTO index_configs(index_config_id,kb_id,collection_name,chunk_size,chunk_overlap,"
                        "chunking_strategy,embedding_model,embedding_revision,sparse_model,sparse_preprocessing,purpose,status) "
                        "VALUES ('index','default','test_fixed',256,0,'sentences','embedding','revision','BM25','{}',"
@@ -44,13 +40,11 @@ class ScopedRetrievalTests(unittest.TestCase):
                 db.execute("INSERT INTO document_versions(version_id,document_id,version,status) VALUES (?,?,'v1','ready')",
                            (product + "v1", product))
                 db.execute("UPDATE documents SET active_version_id=? WHERE document_id=?", (product + "v1", product))
-                db.execute("INSERT INTO document_products VALUES (?,?)", (product + "v1", product))
             db.execute("INSERT INTO documents(document_id,kb_id,name,source_type) VALUES ('other-doc','other','Other','md')")
             db.execute("INSERT INTO document_versions(version_id,document_id,version,status) "
                        "VALUES ('foreign','other-doc','v1','ready')")
             db.execute("INSERT INTO document_versions(version_id,document_id,version,status) "
                        "VALUES ('history','model','v2','archived')")
-            db.execute("INSERT INTO document_products VALUES ('history','model')")
             db.execute("INSERT INTO index_versions(index_config_id,version_id,status) "
                        "SELECT 'index',version_id,'ready' FROM document_versions")
         self.scope = snapshot(self.database, "default")
@@ -67,10 +61,6 @@ class ScopedRetrievalTests(unittest.TestCase):
         return SimpleNamespace(id=node_id, payload=node_to_metadata_dict(node), score=.23)
 
     def test_family_and_snapshot_keep_original_active_ids(self):
-        self.assertEqual(product_family(self.scope.products, ["model"]), {"model", "series"})
-        self.assertEqual(product_family(self.scope.products, ["series"]), {"series", "model", "sibling"})
-        self.assertEqual({row["document_id"] for row in self.scope.select(product_ids=["model"])}, {"model","series"})
-        self.assertEqual(self.scope.select(product_ids=["model"], document_ids=["dock"]), [])
         with self.assertRaises(RetrievalError):
             self.scope.select(version_ids=["foreign"])
         self.assertEqual(self.scope.document_version("model", "history")["version_id"], "history")
@@ -100,7 +90,6 @@ class ScopedRetrievalTests(unittest.TestCase):
 
     def test_scope_requires_ready_membership_and_preserves_fixed_restrictions(self):
         with connect(self.database) as db:
-            db.execute("UPDATE document_products SET product_id='dock' WHERE version_id='history'")
             db.executemany("INSERT INTO document_versions(version_id,document_id,version,status) "
                            "VALUES (?,'model',?,?)", [
                                ("unindexed", "v3", "archived"), ("failed", "v4", "failed"),
@@ -113,21 +102,19 @@ class ScopedRetrievalTests(unittest.TestCase):
                        "VALUES ('candidate','default','test_candidate',512,0,'sentences','embedding','production','ready')")
             db.execute("INSERT INTO index_versions(index_config_id,version_id,status) "
                        "VALUES ('candidate','unindexed','ready')")
-        scope = snapshot(self.database, "default", document_ids=["model"], product_ids=["dock"])
-        self.assertEqual(set(scope.versions), {"history"})
-        self.assertEqual(scope.select(), [])
-        self.assertEqual(set(scope.products), {"dock"})
+        scope = snapshot(self.database, "default", document_ids=["model"])
+        self.assertEqual(set(scope.versions), {"history","modelv1"})
+        self.assertEqual([row["version_id"] for row in scope.select()], ["modelv1"])
         self.assertEqual(scope.document_version("model", "history")["status"], "archived")
-        for version in ("modelv1", "foreign", "failed", "processing", "unindexed", "unready", "missing"):
+        for version in ("foreign", "failed", "processing", "unindexed", "unready", "missing"):
             with self.subTest(version=version):
                 with self.assertRaisesRegex(RetrievalError, "unauthorized version"):
                     scope.select(version_ids=[version])
                 with self.assertRaisesRegex(RetrievalError, "unavailable in this run"):
                     scope.document_version("model", version)
-        for key, values in (("document_ids", ["other-doc"]), ("product_ids", ["unknown"])):
+        for key, values in (("document_ids", ["other-doc"]),):
             with self.assertRaises(RetrievalError):
                 snapshot(self.database, "default", **{key: values})
-        self.assertEqual(snapshot(self.database, "default", product_ids=[]).versions, {})
         self.assertEqual(snapshot(self.database, "default", document_ids=[]).versions, {})
         self.assertEqual(snapshot(self.database, "other").versions, {})
         unrestricted = snapshot(self.database, "default")
@@ -144,17 +131,17 @@ class ScopedRetrievalTests(unittest.TestCase):
         ):
             requests = []
             for mode in ("semantic", "keyword", "hybrid"):
-                found = search(self.indexes, self.scope, self.settings, "Identifier", mode, 50, ["model"], None, None)
+                found = search(self.indexes, self.scope, self.settings, "Identifier", mode, 50, ["model"], None)
                 self.assertEqual(found[0]["content"], "Fact 0")
                 requests.append(self.client.query_points.call_args.kwargs)
             self.assertEqual(search(self.indexes, self.scope, self.settings, "x", "hybrid", 5,
-                                    ["model"], ["dock"], None), [])
+                                    ["dock"], []), [])
             self.assertEqual(self.client.query_points.call_count, 3)
             self.assertEqual(fake_model.get_query_embedding.call_count, 2)
             sparse.assert_called_with(["Identifier"])
             self.client.query_points.return_value.points = [self.point(0, version="history")]
             for mode in ("semantic", "keyword", "hybrid"):
-                hits = search(self.indexes, self.scope, self.settings, "Identifier", mode, 5, ["model"], None, ["history"])
+                hits = search(self.indexes, self.scope, self.settings, "Identifier", mode, 5, ["model"], ["history"])
                 self.assertEqual(hits[0]["version_id"], "history")
                 request = self.client.query_points.call_args.kwargs
                 self.assertEqual(request["query_filter"].must[2].match.any, ["history"])
@@ -165,7 +152,7 @@ class ScopedRetrievalTests(unittest.TestCase):
             self.assertEqual(request["limit"], 30)
         self.assertEqual(requests[2]["query"].fusion, models.Fusion.RRF)
         self.assertTrue(all(prefetch.filter == scope and prefetch.limit == 30 for prefetch in requests[2]["prefetch"]))
-        self.assertEqual(set(scope.must[2].match.any), {"modelv1", "seriesv1"})
+        self.assertEqual(set(scope.must[2].match.any), {"modelv1"})
 
     def test_expansion_stays_scoped_and_uses_no_vector_search(self):
         origin = self.point(2)
@@ -196,41 +183,14 @@ class ScopedRetrievalTests(unittest.TestCase):
                 (self.settings.data_dir / relative).write_text(f"<!-- page: {page} -->\n\n# Heading\n\nSame fact.\n")
                 db.execute("UPDATE document_versions SET markdown_path=? WHERE version_id=?", (relative, version))
         scope = snapshot(self.database, "default")
-        tools = {tool.metadata.name: tool for tool in RunTools(scope, self.settings, self.indexes).functions()}
-
-        def call(name, **kwargs):
-            with patch("backend.agent.tools.tokenizer", return_value=list):
-                return json.loads(asyncio.run(tools[name].acall(**kwargs)).content)
-
-        active = call("list_documents")
-        self.assertEqual({row["version_id"] for row in active["documents"]}, set(scope.active.values()))
-        first = call("list_documents", include_versions=True, limit=2)
-        remaining = call("list_documents", include_versions=True, offset=first["next_offset"])
-        versions = {row["version_id"]: row for row in first["documents"] + remaining["documents"]}
-        self.assertEqual(versions.keys(), scope.versions.keys())
-        self.assertEqual(versions["history"]["status"], "archived")
-        self.assertTrue(versions["history"]["created_at"])
-        expected = []
-        for arguments, version, page in (({}, "modelv1", 1), ({"version_id": "history"}, "history", 6)):
-            outline = call("get_document_outline", document_id="model", **arguments)
-            section = outline["sections"][0]["section_id"]
-            read = call("read_section", document_id="model", section_id=section, **arguments)
-            self.assertEqual((read["version_id"], read["page_start"], read["section_id"]), (version, page, section))
-            document = call("read_document", document_id="model", **arguments)
-            self.assertEqual((document["version_id"], document["page_start"]), (version, page))
-            expected.append((read, document))
-        self.assertIn("error", call("read_section", document_id="model", section_id=expected[1][0]["section_id"]))
-        for name in ("read_document", "get_document_outline"):
-            self.assertIn("error", call(name, document_id="model", version_id="foreign"))
-        read = expected[1][0]
-        _, citations = validated_answer(f"Same fact. [{read['evidence_id']}]",
-                                        {read["evidence_id"]: read}, "default", "Gap")
-        self.assertEqual((citations[0]["version_id"], citations[0]["page_start"]), ("history", 6))
-        self.assertTrue(citations[0]["link"].endswith("version_id=history"))
-        tools = {tool.metadata.name: tool for tool in RunTools(scope, self.settings, self.indexes).functions()}
-        (self.settings.data_dir / "parsed/history.md").unlink()
-        failure = call("read_document", document_id="model", version_id="history")
-        self.assertEqual(failure, {"error": "The parsed Markdown is unavailable."})
+        tools = RunTools(scope, self.settings, self.indexes)
+        with patch("backend.agent.tools.tokenizer", return_value=list):
+            text, evidence = tools.read_section("model", "Heading")
+        self.assertIn("[E1] model > Heading", text)
+        self.assertEqual(evidence["E1"]["version_id"], "modelv1")
+        self.assertEqual(evidence["E1"]["page_start"], 1)
+        with self.assertRaises(RetrievalError):
+            tools.read_document("foreign")
         self.client.query_points.assert_not_called()
 
 

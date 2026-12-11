@@ -36,7 +36,7 @@ def preview(pipeline, kb_id, rows, recipe):
     encode = tokenizer(recipe["embedding_model"], recipe["embedding_revision"])
     chunks, warnings = [], []
     for row in rows:
-        canonical, nodes, _ = pipeline.chunk_version(row, recipe | {"index_config_id": f"preview-{kb_id}"})
+        canonical, nodes = pipeline.chunk_version(row, recipe | {"index_config_id": f"preview-{kb_id}"})
         chunks.extend(
             {"node_id": node.id_, "content": node.text, "token_count": len(encode(node.text)), **node.metadata}
             for node in nodes

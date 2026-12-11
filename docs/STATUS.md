@@ -759,3 +759,38 @@ State: blocked before the master fast-forward. The owner's checkout is on `7eff0
 - Persist `missing_citations` separately from answer text and token usage. A delivered answer without any in-text citation marker gets 1. An answer containing a marker gets 0. The validation record tracks unsupported markers independently. Earlier rows and failed attempts without a delivered answer have no measurement.
 - Keep new plain-text evidence markers and existing structured citation markers clickable when verified. The citation validator returns the model's plain text verbatim and preserves the answer field of the existing structured response format.
 - Apply the file-level stop even where different lines might merge cleanly. The isolated candidate remains available. Creating the original-arm worktree, rebasing the experiment, ingesting the three URLs and collecting trial runs all depend on the fast-forward. There are zero experimental ingestions and zero measured runs, so no failed runs or comparative results are available.
+
+## Phase 4d, owner-trace integration, 2026-12-11
+
+State: blocked during cherry-pick. The original checkout passed all 55 unittests, frontend lint and TypeScript checks before the owner changes were committed on `owner-trace` at `029afb2af992fad58ddf080a50c7bd9d0d7d02d6`. At initial inspection 12 tracked files had 187 insertions and 48 deletions. The 12 untracked files were AGENTS.md, CODE_STANDARDS.md, PROCESS.md, backend/agent/trace.py, frontend/components/agent-activity.tsx and the phase briefs for 0, 1, 2, 4, 4d, 5 and 6. The owner commit also contains the requested ignore rules.
+
+Decisions made. Added `.env.*`, `!.env.example`, `data-*/`, `results/`, `secrets/`, `*.pem` and `*.key` to the existing ignore rules. Staging was limited to the explicitly inspected source and documentation files and .gitignore.
+
+Result. The cherry-pick of `c5c9e928d5684587a8f037faef5fc1c351019bf0` remains pending with the conflict resolutions staged. The pre-commit unittest suite ran 55 tests and exited 1 with one error in `test_version_clarification_and_uncited_answer`. Its positional assertion reads the trailing `workspace.trace` custom event as a snapshot and raises `KeyError: 'snapshot'`. The earlier assertion checking verbatim answer text passed. The event stream emits STATE_SNAPSHOT, then workspace.trace, then RUN_FINISHED.
+
+The requested stop on failure applied before the cherry-pick commit, subsequent checks or fast-forward. Master is still `7eff0c0a41a339a6e3c56c00b32ea2edca7e3781`. There were no corpus ingestions or measured runs.
+
+## Phase 4d, integrated baseline and isolated worktrees
+
+Master and detached original: `0ebf25b3748a8b6fcdee3a4daae7271131bd6b93`. Rebased experimental plan: `6058c41d0646fb91060f41fda46dc00dee286c30`. Owner checkout clean. Suite 55/55, lint and typecheck exit 0. Mock requests preserved a zero-tool greeting and a zero-tool [E999] answer with unsupported unlinked evidence, correct metrics and exact persisted trace.
+
+**Decisions made**
+
+Select STATE_SNAPSHOT by type in the clarification/uncited test. The backend dispatches on LlamaIndex event classes. Copilot subscribes to typed callbacks and associates workspace.trace by message ID. Backend last-message indexing selects the incoming user turn. Intentional terminal-event assertions in protocol tests still hold. No production consumer needed a change. Use automatic URL titles for the experimental corpus and keep existing upload filenames for sources without a URL.
+
+Before isolated startup, the owner SQLite SHA-256 was `9e33fe4dfd37d8b6ea2a222113e66cbdc729b00069962d25353e23f25b15748b` with no WAL/journal. The production alias selected `dji_production_7fc6762ee5b35b9681e1580549e1683f` with 44 points, 256 tokens, overlap 0.
+
+## Phase 4d, steps 1–4, 2026-12-11
+
+State: done on the experiment branch. The detached original used the integrated master SHA recorded above. Both HTTP processes ran on loopback, with separate linked checkouts, separate `data-4d/app.db` files and separate Qdrant aliases. Both health requests returned 200. The two current sets of document and version IDs are disjoint. The original product assignments and conversation writes are absent from the experimental database. The owner database was accessed only by the filesystem fingerprint check.
+
+The experimental database passed `PRAGMA foreign_key_check`. Inspection of every table and column found zero product tables or columns. Three active versions use URL-derived titles. The browser displayed the same titles as the first actual provider request. The application keeps original source spans, full heading paths, version IDs and neighbor links. The five experimental tools accept titles, heading paths or current-run labels. The current-run validator keeps an unsupported label visible and unlinked.
+
+The paired index audit visited all 86 experimental points and all three version-local neighbor chains. The largest stored string was 256 Qwen tokens. For the first cited Matrice 400 search hit, the saved search result after its label, restored node text, Qwen document input and BM25 callback input matched byte for byte. Recomputed BM25 dimensions and weights matched the stored vector; the largest absolute dense-coordinate difference was 2.36 × 10⁻⁷. The sparse encoder applies Han bigrams and dotted firmware normalization after this shared input. The [index audit](../results/index-audit.json) includes the actual strings.
+
+**Decisions made**
+
+- Bind the title to the logical document at import inside the SQLite transaction. Preserve upload filenames for inputs with no URL. Strip locales and HTML extensions from URL titles and resolve collisions per knowledge base.
+- Count the heading prefix within the chunk budget and retain the full source path in the private payload. Pagination uses a one-based child ordinal for outlines and the previous character continuation for reads.
+- Use the merged trace event and typed AG-UI snapshot for integration tests. Replaced the old positional snapshot assertion. A second test fixture initially encoded the two newline separators as literal backslashes. Corrected the fixture against the captured Top-5 wire request.
+- The live Q9 document run emitted parallel tool requests and returned the same E1 label from concurrent reads. It ended at the tool-call limit without delivering an answer. After measurement, serialized tool execution per run and added a concurrent-label regression. No successful measured turn had a repeated issued label. Post-run changes also restored private search timing and effective parameters for the Lab, hardened launcher destination checks, and excluded generated page annotations from quoted chunk evidence. Scored calls were never repeated or prompt-tuned.

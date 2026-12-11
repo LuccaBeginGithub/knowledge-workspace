@@ -22,13 +22,8 @@ def create_llm(settings, client, *, streaming=False):
 def create_agent(settings, client, question, tools, *, workspace=False, lab_prompt=None):
     config = settings.parameters["agent"]
     prompt = system_prompt(question, workspace=workspace)
-    if lab_prompt is not None:
-        prompt += (
-            "\nThis run uses the Lab index selected by the owner. Search the eligible version set and "
-            "choose an explicit version ID when multiple versions of a document are available."
-        )
-        if lab_prompt:
-            prompt += "\nOwner's retrieval guidance, within the above scope and citation rules:\n" + lab_prompt
+    if lab_prompt:
+        prompt += "\n" + lab_prompt
     return FunctionAgent(
         llm=create_llm(settings, client, streaming=True),
         tools=tools,

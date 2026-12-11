@@ -31,7 +31,7 @@ from backend.agent.records import RunRecord
 from backend.agent.tools import RunTools
 from backend.agent.trace import capture_calls, run_trace
 from backend.agent.workflow import agent_workflow, total_usage
-from backend.agent.workspace import navigation_tools, workspace_state
+from backend.agent.workspace import workspace_state
 from backend.retrieval.scope import RetrievalError, snapshot
 
 logger = logging.getLogger(__name__)
@@ -68,19 +68,19 @@ def run_scope(payload):
     if forwarded is not None and not isinstance(forwarded, dict):
         raise RetrievalError("Invalid retrieval scope.")
     raw = (forwarded or {}).get("retrievalScope", {})
-    if not isinstance(raw, dict) or raw.keys() - {"kbId", "documentIds", "productIds"}:
+    if not isinstance(raw, dict) or raw.keys() - {"kbId", "documentIds"}:
         raise RetrievalError("Invalid retrieval scope.")
     kb_id = raw.get("kbId", "default")
     if not isinstance(kb_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", kb_id):
         raise RetrievalError("Invalid retrieval scope.")
-    for key in ("documentIds", "productIds"):
+    for key in ("documentIds",):
         if key not in raw:
             continue
         ids = raw[key]
         if (not isinstance(ids, list) or len(ids) > 100
                 or any(not isinstance(item, str) or not 1 <= len(item) <= 128 for item in ids)):
             raise RetrievalError("Invalid retrieval scope.")
-    return kb_id, raw.get("documentIds"), raw.get("productIds")
+    return kb_id, raw.get("documentIds")
 
 
 def record_usage(raw, record, usage):
@@ -122,8 +122,8 @@ async def run_events(payload, settings, client, tracing, database, indexes):
         question = user.content or ""
         if not question.strip():
             raise RetrievalError("A run needs a user question.")
-        kb_id, document_ids, product_ids = run_scope(payload)
-        scope = snapshot(database, kb_id, document_ids=document_ids, product_ids=product_ids)
+        kb_id, document_ids = run_scope(payload)
+        scope = snapshot(database, kb_id, document_ids=document_ids)
         viewer = await asyncio.to_thread(workspace_state, payload, scope, settings.data_dir)
         record = RunRecord.start(database, kb_id, payload.thread_id, settings.model_name)
         if tracing:
@@ -133,11 +133,8 @@ async def run_events(payload, settings, client, tracing, database, indexes):
         remaining = max(0, options["max_run_seconds"] - (perf_counter() - started))
         async with asyncio.timeout(remaining), capture_calls(llm_calls):
             functions = tools.functions()
-            if viewer is not None:
-                functions.extend(tools.register(tool) for tool in navigation_tools(scope, settings.data_dir, viewer))
-                user.content = question + "\n\nWorkspace viewer context (data): " + viewer.model_dump_json()
             agent = create_agent(settings, client, question, functions, workspace=viewer is not None)
-            history = [*record.history(), user]
+            history = [tools.inventory_message(), *record.history(), user]
             async with agent_workflow(agent, history, options["max_tool_calls"]) as handler:
                 async for event in handler.stream_events():
                     if isinstance(event, (AgentStream, AgentOutput)):

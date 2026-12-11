@@ -17,7 +17,6 @@ from backend.ingestion.chunks import build_chunks
 from backend.ingestion.fetch import fetch_url, resolve_public
 from backend.ingestion.indexes import Indexes, point_filter
 from backend.ingestion.jobs import IngestionError
-from backend.ingestion.products import extract_product_metadata
 from backend.ingestion.readers import rapidocr_languages
 from backend.main import create_app
 from backend.retrieval.scope import snapshot
@@ -46,7 +45,7 @@ class IngestionTests(unittest.TestCase):
         self.client = self.enterContext(TestClient(self.app))
 
     @staticmethod
-    def embed(config, nodes, product_names):
+    def embed(config, nodes):
         for node in nodes:
             node.embedding = [1.0] + [0.0] * 1023
 
@@ -173,19 +172,7 @@ class IngestionTests(unittest.TestCase):
         self.assertEqual(sum(self.qdrant.count(c.name).count for c in self.qdrant.get_collections().collections), 0)
         self.assertTrue(all(not path.exists() for path in files_before))
 
-    def test_registry_and_preprocessing_rebuild_trigger(self):
-        item = self.client.post("/products", json={"name": "Matrice 4", "aliases": ["M4"]}).json()
-        child = self.client.post("/products", json={"name": "Matrice 4T", "aliases": ["M4T"],
-                                                   "parent_product_id": item["product_id"]}).json()
-        self.assertEqual(self.client.patch(f"/products/{item['product_id']}",
-                                          json={"parent_product_id": child["product_id"]}).status_code, 422)
-        with connect(self.app.state.database, rows=True) as connection:
-            inferred = extract_product_metadata("default", "Matrice 4T.md", None, "Matrice 4 in body",
-                                                 None, connection=connection)
-            self.assertEqual(inferred["product_ids"], [child["product_id"]])
-            conflict = extract_product_metadata("default", "M4T.md", "https://example.com/M4", "# M4T",
-                                                 None, connection=connection)
-            self.assertTrue(conflict["requires_confirmation"])
+    def test_preprocessing_rebuild_trigger(self):
         version = self.upload("M4T.md", b"# M4T\n\nKnown fact.")
         with connect(self.app.state.database) as connection:
             active = version["result"]["index_config_id"]
@@ -202,7 +189,7 @@ class IngestionTests(unittest.TestCase):
         self.assertEqual(result["state"], "Ready", result)
         self.assertNotEqual(result["result"]["index_config_id"], active)
         chunks = self.client.get(f"/documents/{version['document_id']}/chunks").json()
-        self.assertEqual(chunks[0]["text"], "# M4T\n\nKnown fact.")
+        self.assertEqual(chunks[0]["raw_body"], "# M4T\n\nKnown fact.")
 
     def test_challenge_failure_and_retry_limit(self):
         challenge = b"<html><head><title>Just a moment</title></head><body></body></html>"
@@ -331,9 +318,9 @@ class IngestionHelperTests(unittest.TestCase):
         native = SentenceSplitter(chunk_size=128, chunk_overlap=0, tokenizer=list).split_text(table)
         self.assertTrue(any("entry" in chunk and header not in chunk for chunk in native))
         nodes = build_chunks("# Title\n\n" + table, metadata, config, list)
-        tables = [node for node in nodes if node.text.startswith("|")]
+        tables = [node for node in nodes if node.metadata["raw_body"].startswith("|")]
         self.assertGreater(len(tables), 1)
-        self.assertTrue(all(node.text.startswith(header) and len(node.text) <= 128 for node in tables))
+        self.assertTrue(all(node.metadata["raw_body"].startswith(header) and len(node.text) <= 128 for node in tables))
         self.assertTrue(all(node.metadata["heading_path"] == ["Title"] for node in tables))
         for index, node in enumerate(nodes):
             expected = nodes[index + 1].id_ if index < len(nodes) - 1 else None
@@ -343,4 +330,4 @@ class IngestionHelperTests(unittest.TestCase):
         oversize = header + "\n| Root cause | " + "very long workaround " * 20 + "|"
         fragments = build_chunks(oversize, metadata, config, list)
         self.assertGreater(len(fragments), 1)
-        self.assertTrue(all(node.text.startswith(header) and "Root cause" in node.text for node in fragments))
+        self.assertTrue(all(node.metadata["raw_body"].startswith(header) and "Root cause" in node.text for node in fragments))

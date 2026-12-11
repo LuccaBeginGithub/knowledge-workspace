@@ -25,17 +25,17 @@ def result(point, scope, eligible):
     if (version is None or meta.get("document_id") != version["document_id"]
             or meta.get("kb_id") != scope.kb_id or meta.get("index_config_id") != scope.index["index_config_id"]):
         raise RetrievalError("The index returned a point outside this run's scope.")
-    return {key: meta.get(key) for key in ("document_id", "version_id", "product_ids", "heading_path",
+    return {key: meta.get(key) for key in ("document_id", "version_id", "heading_path", "raw_body", "start_offset", "end_offset",
                                            "page_start", "page_end")} | {
         "node_id": node.id_, "content": node.text, "score": getattr(point, "score", None),
     }
 
 
-def search(indexes, scope, settings, query, mode, top_k, product_ids, document_ids, version_ids, *,
+def search(indexes, scope, settings, query, mode, top_k, document_ids=None, version_ids=None, *,
            score_threshold=None):
     if not query.strip():
         raise RetrievalError("Search needs a nonempty query.")
-    rows = scope.select(product_ids=product_ids, document_ids=document_ids, version_ids=version_ids)
+    rows = scope.select(document_ids=document_ids, version_ids=version_ids)
     if not rows or scope.index is None:
         return []
     options = settings.parameters["retrieval"]

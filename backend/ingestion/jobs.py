@@ -7,7 +7,7 @@ from uuid import uuid4
 from backend.storage.database import connect
 
 logger = logging.getLogger(__name__)
-STAGES = ("Pending", "Fetching", "Deduplicating", "Parsing", "Extracting Metadata",
+STAGES = ("Pending", "Fetching", "Deduplicating", "Parsing",
           "Chunking", "Embedding", "Indexing", "Validating", "Ready")
 TERMINAL = ("Ready", "Failed", "Skipped")
 PUBLIC_COLUMNS = ("job_id,kb_id,document_id,version_id,state,progress,error,attempts,operation,result_json,"
@@ -80,7 +80,7 @@ def public_job(row):
     return job
 
 
-def retry(database, kb_id, job_id, limit, product_ids=None):
+def retry(database, kb_id, job_id, limit):
     with connect(database, rows=True) as connection:
         connection.execute("BEGIN IMMEDIATE")
         job = connection.execute("SELECT * FROM ingestion_jobs WHERE kb_id=? AND job_id=?", (kb_id, job_id)).fetchone()
@@ -88,11 +88,6 @@ def retry(database, kb_id, job_id, limit, product_ids=None):
             return False
         if job["state"] != "Failed" or job["attempts"] > limit:
             raise IngestionError("Job cannot be retried")
-        if product_ids is not None:
-            parameters = json.loads(job["request_json"])
-            parameters["product_ids"] = product_ids
-            connection.execute("UPDATE ingestion_jobs SET request_json=? WHERE job_id=?",
-                               (json.dumps(parameters), job_id))
         update(database, job_id, "Pending", connection=connection)
     return True
 

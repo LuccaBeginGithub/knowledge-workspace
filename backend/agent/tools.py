@@ -1,40 +1,26 @@
 import asyncio
-import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
+from difflib import get_close_matches
+from functools import cached_property
 from time import perf_counter
-from typing import Annotated, Literal
+from typing import Annotated
 
+from llama_index.core.llms import ChatMessage
 from llama_index.core.tools import FunctionTool, ToolOutput
 from pydantic import Field, ValidationError
 
-from backend.ingestion.chunks import tokenizer
+from backend.ingestion.chunks import CONTINUATION, PAGE, tokenizer
 from backend.ingestion.indexes import EMBEDDING_REVISION
 from backend.retrieval.scope import RetrievalError
-from backend.retrieval.search import expand, search
-from backend.retrieval.sections import parse_markdown_sections, pdf_page_section, read_page
+from backend.retrieval.search import expand as neighbor_search, search as hybrid_search
+from backend.retrieval.sections import Section, markdown_tokens, parse_markdown_sections, read_page
 from backend.storage.files import contained
 
-Positive = Annotated[int, Field(gt=0)]
-Offset = Annotated[int, Field(ge=0)]
-IDs = Annotated[list[str], Field(max_length=100)]
 
-
-def _validated_json(value):
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-
-
-def summarize(payload):
-    if "error" in payload:
-        return str(payload["error"])[:240]
-    if "navigation" in payload:
-        target = payload["navigation"]
-        return f"Opened {target['tab']}" + (f" at page {target['page']}" if target["page"] else "")
-    for key in ("chunks", "products", "documents", "sections"):
-        if key in payload:
-            return f"{len(payload[key])} {key}"
-    if "content" in payload:
-        return f"{len(payload['content'])} characters of Markdown"
-    return "Completed"
+def suggest(kind, value, choices):
+    near = get_close_matches(value, choices, n=5, cutoff=0)
+    suffix = " Closest: " + ", ".join(near) + "." if near else ""
+    raise RetrievalError(f'No {kind} "{value}".' + suffix)
 
 
 @dataclass
@@ -47,178 +33,212 @@ class RunTools:
     calls: list = field(default_factory=list)
     tokens: int = 0
     limit_error: str | None = None
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
+
+    @cached_property
+    def documents(self):
+        return {row["name"]: row for key, row in self.scope.versions.items()
+                if key == self.scope.active.get(row["document_id"])}
+
+    def inventory_message(self):
+        titles = sorted(self.documents)
+        return ChatMessage(role="user", content="\n".join([f"Documents ({len(titles)}):", *["- " + t for t in titles]]))
+
+    @cached_property
+    def encode(self):
+        index = self.scope.index or {}
+        return tokenizer(index.get("embedding_model", self.settings.parameters["embedding"]["model"]),
+                         index.get("embedding_revision", EMBEDDING_REVISION))
+
+    def document(self, name):
+        if name not in self.documents:
+            suggest("document", name, self.documents)
+        return self.documents[name]
+
+    def markdown(self, row):
+        try:
+            return contained(self.settings.data_dir, row["markdown_path"]).read_text(encoding="utf-8")
+        except (OSError, ValueError, TypeError):
+            raise RetrievalError("The parsed Markdown is unavailable.") from None
+
+    @staticmethod
+    def section(sections, document, name):
+        parts = name.removeprefix(document + " > ").split(" > ")
+        exact = [s for s in sections if s.heading_path == parts]
+        matches = exact or [s for s in sections if s.heading_path[-len(parts):] == parts]
+        paths = [" > ".join(s.heading_path) for s in (matches or sections)]
+        if not matches:
+            suggest("section", name, paths)
+        if len(matches) != 1:
+            raise RetrievalError("Ambiguous section. Candidates: " + ", ".join(paths[:5]) + ".")
+        return matches[0]
+
+    def render(self, sources, *, cap=None):
+        pending, parts = {}, []
+        for text, evidence in sources:
+            key = f"E{len(self.evidence) + len(pending) + 1}"
+            piece = f"[{key}] {text}"
+            if cap and len(self.encode("\n\n".join([*parts, piece, "(truncated)"]))) > cap:
+                parts.append("(truncated)")
+                break
+            pending[key] = evidence
+            parts.append(piece)
+        return "\n\n".join(parts) or "No results.", pending
+
+    def chunks(self, rows, cap=None):
+        seen, sources = set(), []
+        for row in rows:
+            text = row["content"]
+            if text not in seen:
+                seen.add(text)
+                sources.append((text, row | {"content": CONTINUATION.sub("", PAGE.sub("", row["raw_body"])).strip()}))
+        return self.render(sources, cap=cap)
+
+    def search(self, query: str, documents: list[str] | None = None,
+               top_k: Annotated[int, Field(ge=1, le=8)] = 5):
+        """Hybrid search for a specific question. Optionally restrict by inventory titles."""
+        rows = [self.document(t) for t in documents] if documents is not None else self.documents.values()
+        versions = [r["version_id"] for r in rows]
+        hits = hybrid_search(self.indexes, self.scope, self.settings, query, "hybrid", top_k,
+                             version_ids=versions, score_threshold=self.score_threshold)
+        return self.chunks(hits, self.limits["search_tokens"])
+
+    @property
+    def limits(self):
+        return self.settings.parameters["document_tools"]
+
+    def outline(self, document: str, section: str | None = None, offset: Annotated[int, Field(ge=0)] = 0):
+        """List direct child paths, subsection counts and approximate sizes. Follow the printed offset."""
+        row = self.document(document)
+        md = self.markdown(row)
+        sections = parse_markdown_sections(md, row["version_id"])
+        parent = self.section(sections, document, section) if section is not None else None
+        lines = md.splitlines(keepends=True)
+        children = [s for s in sections if len(s.heading_path) == (len(parent.heading_path) + 1 if parent else 1)
+                    and (parent is None or parent.start_line < s.start_line < parent.end_line)]
+        start = max(0, offset-1)
+        if start > len(children):
+            raise RetrievalError("Outline offset out of range.")
+        left = children[start:]
+        limit = self.limits["outline_lines"]
+        shown = left[:limit-1] if len(left) > limit else left
+        result = []
+        for child in shown:
+            count = sum(child.start_line < s.start_line < child.end_line and
+                        len(s.heading_path) == len(child.heading_path) + 1 for s in sections)
+            size = sum(map(len, lines[child.start_line:child.end_line]))
+            info = (f"{count} subsections, " if count else "") + f"~{size:,} characters"
+            result.append(" > ".join(child.heading_path) + f" ({info})")
+        if len(shown) < len(left):
+            result.append(f"({len(left)-len(shown)} more, use offset={start+len(shown)+1})")
+        return "\n".join(result) or "No subsections.", {}
+
+    def read(self, document, section_name, offset):
+        row = self.document(document)
+        md = self.markdown(row)
+        lines = md.splitlines(keepends=True)
+        sections = parse_markdown_sections(md, row["version_id"])
+        if section_name is None:
+            start, _ = markdown_tokens(md)
+            section = Section("", "", 0, [], start, len(lines))
+        else:
+            section = self.section(sections, document, section_name)
+        header = " > ".join([document, *section.heading_path])
+        cap = self.limits["read_chars"]
+        label_size = len(f"[E{len(self.evidence)+1}] ")
+        available = cap - label_size - len(header) - 2
+        def page(limit):
+            return read_page(md, section=section, offset=offset, limit=limit)
+        part = page(available)
+        if part["has_more"]:
+            part = page(available - len(f"\n(continues, offset={len(md)})"))
+        raw = CONTINUATION.sub("", PAGE.sub("", part["content"]))
+        if not raw.strip():
+            return "No content.", {}
+        start_pos = sum(map(len, lines[:section.start_line])) + offset
+        item = dict(part, content=raw, document_id=row["document_id"], version_id=row["version_id"],
+                    start_offset=start_pos, end_offset=start_pos+len(part["content"]),
+                    section_id=section.section_id or None, heading_path=section.heading_path)
+        text = header + "\n\n" + raw
+        if part["has_more"]:
+            text += f"\n(continues, offset={part['next_offset']})"
+        return self.render([(text, item)])
+
+    def read_section(self, document: str, section: str, offset: Annotated[int, Field(ge=0)] = 0):
+        """Read a section by a full path or unique trailing path. Follow the printed offset."""
+        return self.read(document, section, offset)
+
+    def read_document(self, document: str, offset: Annotated[int, Field(ge=0)] = 0):
+        """Only when the user explicitly asks to read or summarize the entire document. Large and expensive."""
+        return self.read(document, None, offset)
+
+    def expand(self, evidence: str, count: Annotated[int, Field(ge=1, le=2)] = 1):
+        """Read previous and next chunks around evidence returned during this run."""
+        item = self.evidence.get(evidence)
+        if not item or self.scope.active.get(item["document_id"]) != item["version_id"]:
+            raise RetrievalError("Unknown evidence label in this run.")
+        if origin := item.get("node_id"):
+            rows = neighbor_search(self.indexes, self.scope, origin, "both", count, 2*count+1)
+            return self.chunks([r for r in rows if r["node_id"] != origin])
+        nodes = self.indexes.chunks(self.scope.index, self.scope.kb_id, item["document_id"], item["version_id"])
+        overlap = [i for i,n in enumerate(nodes) if n.get("start_offset") is not None and
+                   n["start_offset"] < item["end_offset"] and item["start_offset"] < n["end_offset"]]
+        if not overlap:
+            return "No reliable neighboring chunks.", {}
+        first, last = overlap[0], overlap[-1]
+        adjacent = nodes[max(0,first-count):first] + nodes[last+1:last+count+1]
+        return self.chunks([dict(n, node_id=n["id"], content=n["text"]) for n in adjacent])
 
     def register(self, fn):
-        metadata = FunctionTool.from_defaults(fn).metadata
-        schema = metadata.fn_schema
-        name = metadata.name
+        meta = FunctionTool.from_defaults(fn).metadata
 
-        async def execute(**arguments):
-            if self.limit_error:
-                return _validated_json({"error": self.limit_error})
-            options = self.settings.parameters["agent"]
-            if len(self.calls) >= options["max_tool_calls"]:
+        async def execute(**args):
+            # The provider can still emit simultaneous calls when parallel tools are disabled.
+            async with self.lock:
+                return await invoke(args)
+
+        async def invoke(args):
+            limits = self.settings.parameters["agent"]
+            if len(self.calls) >= limits["max_tool_calls"]:
                 self.limit_error = "The run reached its tool-call limit."
-                return _validated_json({"error": self.limit_error})
-            started = perf_counter()
-            call = {"name": name, "arguments": arguments}
+            if self.limit_error:
+                return self.limit_error
+            call = {"name": meta.name, "arguments": args}
             self.calls.append(call)
-            navigation = None
+            start = perf_counter()
             try:
-                if arguments.keys() - schema.model_fields.keys():
+                if args.keys() - meta.fn_schema.model_fields.keys():
                     raise RetrievalError("Unknown tool argument.")
-                args = schema.model_validate(arguments, strict=True).model_dump()
-                retrieval_started = perf_counter()
-                payload = await asyncio.to_thread(fn, **args)
-                if self.scope.all_versions and name in {
-                    "search_chunks", "expand_context", "get_document_outline", "read_section", "read_document",
-                }:
-                    call["retrieval_latency_ms"] = round((perf_counter() - retrieval_started) * 1000, 3)
-                    if "effective_parameters" in payload:
-                        call["effective_parameters"] = payload["effective_parameters"]
-                index = self.scope.index or {}
-                model = index.get("embedding_model", self.settings.parameters["embedding"]["model"])
-                encode = await asyncio.to_thread(tokenizer, model, index.get("embedding_revision", EMBEDDING_REVISION))
-                if self.limit_error:
-                    raise RetrievalError(self.limit_error)
-                sources = (payload.get("chunks", []) if name in {"search_chunks", "expand_context"} else
-                           [payload] if name in {"read_section", "read_document"} and payload.get("content") else [])
-                pending = {}
-                for source in sources:
-                    identifier = f"E{len(self.evidence) + len(pending) + 1}"
-                    source["evidence_id"] = identifier
-                    pending[identifier] = source.copy()
-                encoded = _validated_json(payload)
-                count = len(encode(encoded))
-                if self.tokens + count > options["evidence_token_budget"]:
+                params = meta.fn_schema.model_validate(args, strict=True).model_dump()
+                if meta.name == "search":
+                    call["effective_parameters"] = {"mode": "hybrid", "top_k": params["top_k"],
+                                                    "score_threshold": self.score_threshold}
+                text, pending = await asyncio.to_thread(fn, **params)
+                if meta.name == "search":
+                    call["retrieval_latency_ms"] = round((perf_counter() - start) * 1000, 3)
+                tokens = len(self.encode(text))
+                if self.tokens + tokens > limits["evidence_token_budget"]:
                     self.limit_error = "The run reached its evidence-token limit."
                     raise RetrievalError(self.limit_error)
-                self.tokens += count
+                self.tokens += tokens
                 self.evidence.update(pending)
-                call["evidence_tokens"] = count
-                call["summary"] = summarize(payload)
-                navigation = payload.get("navigation")
+                call["evidence_tokens"] = tokens
             except ValidationError:
-                call["summary"] = "Invalid arguments for this tool."
-                encoded = _validated_json({"error": call["summary"]})
+                text = "Invalid tool arguments."
             except RetrievalError as error:
-                call["summary"] = str(error)[:240]
-                encoded = _validated_json({"error": str(error)})
+                text = str(error)
             except Exception:
-                call["summary"] = "The tool could not read the requested data."
-                encoded = _validated_json({"error": call["summary"]})
-            call["result_chars"] = len(encoded)
-            call["latency_ms"] = round((perf_counter() - started) * 1000)
-            return encoded, call, navigation
+                text = "The tool could not read the requested data."
+            call.update(latency_ms=round((perf_counter()-start)*1000), result_chars=len(text))
+            return text, call
 
         async def result(value):
             if isinstance(value, str):
                 return value
-            content, activity, navigation = value
-            return ToolOutput(tool_name=name, content=content, raw_input=activity["arguments"],
-                              raw_output={"activity": activity, "navigation": navigation})
+            text, call = value
+            return ToolOutput(tool_name=meta.name, content=text, raw_input=call["arguments"], raw_output={"activity": call})
 
-        return FunctionTool.from_defaults(async_fn=execute, async_callback=result, tool_metadata=metadata)
+        return FunctionTool.from_defaults(async_fn=execute, async_callback=result, tool_metadata=meta)
 
     def functions(self):
-        scope = self.scope
-        params = self.settings.parameters
-
-        def list_products(keyword: str | None = None):
-            """List product IDs, names, aliases, parents, and document counts in the current scope."""
-            documents = scope.select()
-            matching = [product for product in scope.products.values()
-                        if not keyword or any(keyword.casefold() in value.casefold()
-                                              for value in [product["product_id"], product["name"], *product["aliases"]])]
-            return {"products": [
-                {key: product[key] for key in ("product_id", "name", "aliases", "parent_product_id")} |
-                {"document_count": len({row["document_id"] for row in documents
-                                        if product["product_id"] in row["product_ids"]})}
-                for product in matching
-            ]}
-
-        def list_documents(keyword: str | None = None, product_ids: IDs | None = None,
-                           include_versions: bool = False, offset: Offset = 0, limit: Positive = 20):
-            """List active documents, or all matching authorized file versions with include_versions=true."""
-            rows = scope.select(product_ids=product_ids, history=include_versions)
-            rows = [row for row in rows if not keyword or keyword.casefold() in
-                    (row["title"] or row["name"]).casefold()]
-            end = offset + min(limit, 100)
-            if offset > len(rows):
-                raise RetrievalError("Document list offset is out of range.")
-            documents = [
-                {key: row[key] for key in (
-                    "document_id", "product_ids", "active_version_id", "version", "version_id", "source_type",
-                    "status", "created_at",
-                )} | {"title": row["title"] or row["name"]}
-                for row in rows[offset:end]
-            ]
-            return {"documents": documents, "has_more": end < len(rows),
-                    "next_offset": end if end < len(rows) else None}
-
-        def search_chunks(query: Annotated[str, Field(max_length=4000)],
-                          mode: Literal["hybrid", "keyword", "semantic"] = params["retrieval"]["default_mode"],
-                          top_k: Positive = params["retrieval"]["default_top_k"], product_ids: IDs | None = None,
-                          document_ids: IDs | None = None, version_ids: IDs | None = None):
-            """Retrieve scoped chunks. Defaults to active files. Pass version IDs for archived files."""
-            if not scope.all_versions:
-                return {"chunks": search(self.indexes, scope, self.settings, query, mode, top_k,
-                                         product_ids, document_ids, version_ids)}
-            limit = min(top_k, params["retrieval"]["max_top_k"])
-            chunks = search(self.indexes, scope, self.settings, query, mode, limit,
-                            product_ids, document_ids, version_ids, score_threshold=self.score_threshold)
-            rows = scope.select(product_ids=product_ids, document_ids=document_ids, version_ids=version_ids)
-            return {"chunks": [dict(chunk, rank=rank) for rank, chunk in enumerate(chunks, 1)],
-                    "effective_parameters": {"mode": mode, "top_k": limit, "score_threshold": self.score_threshold,
-                                             "product_ids": product_ids, "document_ids": document_ids,
-                                             "version_ids": [row["version_id"] for row in rows]}}
-
-        def expand_context(node_id: str, direction: Literal["both", "previous", "next"] = "both",
-                           num_nodes: Positive = params["context_expansion"]["default_num_nodes"]):
-            """Read the hit and adjacent chunks without running another search."""
-            return {"chunks": expand(self.indexes, scope, str(node_id), direction, num_nodes,
-                                     params["context_expansion"]["max_num_nodes"])}
-
-        def load_markdown(document_id, version_id):
-            row = scope.document_version(document_id, version_id)
-            if not row["markdown_path"]:
-                raise RetrievalError("The parsed Markdown is unavailable.")
-            try:
-                markdown = contained(self.settings.data_dir, row["markdown_path"]).read_text(encoding="utf-8")
-            except (OSError, ValueError):
-                raise RetrievalError("The parsed Markdown is unavailable.") from None
-            return row["version_id"], markdown
-
-        def get_document_outline(document_id: str, version_id: str | None = None):
-            """List headings and section IDs for a document version."""
-            selected, markdown = load_markdown(document_id, version_id)
-            return {"document_id": document_id, "version_id": selected,
-                    "sections": [asdict(item) for item in parse_markdown_sections(markdown, selected)]}
-
-        cap = params["document_read"]["max_chars_per_call"]
-
-        def read_section(document_id: str, section_id: str, version_id: str | None = None, offset: Offset = 0,
-                         limit: Positive = cap):
-            """Read a section of the canonical Markdown, including subsections and tables."""
-            selected, markdown = load_markdown(document_id, version_id)
-            section = next((item for item in parse_markdown_sections(markdown, selected)
-                            if item.section_id == section_id), None)
-            if section is None:
-                raise RetrievalError("Unknown section ID for this document version.")
-            return read_page(markdown, section=section, offset=offset, limit=min(limit, cap)) | {
-                "document_id": document_id, "version_id": selected, "node_id": None,
-                "section_id": section_id, "heading_path": section.heading_path,
-            }
-
-        def read_document(document_id: str, version_id: str | None = None, offset: Offset = 0,
-                          limit: Positive = cap, page: Positive | None = None):
-            """Read canonical Markdown. Pass page to restrict the read to the specified PDF page."""
-            selected, markdown = load_markdown(document_id, version_id)
-            section = pdf_page_section(markdown, page) if page is not None else None
-            return read_page(markdown, section=section, offset=offset, limit=min(limit, cap)) | {
-                "document_id": document_id, "version_id": selected, "node_id": None,
-                "section_id": None, "heading_path": [],
-            }
-
-        return [self.register(fn) for fn in (list_products, list_documents, search_chunks, expand_context,
-                                             get_document_outline, read_section, read_document)]
+        return [self.register(fn) for fn in (self.search, self.outline, self.read_section, self.read_document, self.expand)]

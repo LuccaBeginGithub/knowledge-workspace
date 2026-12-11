@@ -9,36 +9,15 @@ class RetrievalError(ValueError):
     """A short diagnostic safe to return to the model."""
 
 
-def product_family(products, product_ids):
-    direct = set(product_ids)
-    if direct - products.keys():
-        raise RetrievalError("Unknown product ID in this scope.")
-    parents = {key: product["parent_product_id"] for key, product in products.items()}
-    ancestors = set()
-    for key in direct:
-        parent = parents[key]
-        while parent in parents and parent not in ancestors:
-            ancestors.add(parent)
-            parent = parents[parent]
-    descendants = direct.copy()
-    while True:
-        children = {key for key, parent in parents.items() if parent in descendants}
-        if children <= descendants:
-            return ancestors | descendants
-        descendants.update(children)
-
-
 @dataclass(frozen=True)
 class RunScope:
     kb_id: str
     index: dict | None
     versions: dict
     active: dict
-    products: dict
     all_versions: bool = False
 
-    def select(self, *, product_ids=None, document_ids=None, version_ids=None, history=False):
-        products = product_family(self.products, product_ids) if product_ids is not None else None
+    def select(self, *, document_ids=None, version_ids=None, history=False):
         if document_ids is not None and set(document_ids) - {row["document_id"] for row in self.versions.values()}:
             raise RetrievalError("Unknown or unavailable document ID.")
         if version_ids is not None and set(version_ids) - self.versions.keys():
@@ -46,8 +25,7 @@ class RunScope:
         defaults = self.versions if history or self.all_versions else self.active.values()
         selected = set(version_ids if version_ids is not None else defaults)
         return [row for key, row in self.versions.items() if key in selected
-                and (document_ids is None or row["document_id"] in document_ids)
-                and (products is None or products.intersection(row["product_ids"]))]
+                and (document_ids is None or row["document_id"] in document_ids)]
 
     def document_version(self, document_id, version_id):
         if version_id is None and self.all_versions and document_id not in self.active:
@@ -60,15 +38,15 @@ class RunScope:
         return version
 
 
-def snapshot(database, kb_id, *, document_ids=None, product_ids=None):
-    return _snapshot(database, kb_id, document_ids, product_ids)
+def snapshot(database, kb_id, *, document_ids=None):
+    return _snapshot(database, kb_id, document_ids)
 
 
-def lab_snapshot(database, kb_id, index_config_id, *, document_ids=None, product_ids=None, version_ids=None):
-    return _snapshot(database, kb_id, document_ids, product_ids, index_config_id, version_ids)
+def lab_snapshot(database, kb_id, index_config_id, *, document_ids=None, version_ids=None):
+    return _snapshot(database, kb_id, document_ids, index_config_id, version_ids)
 
 
-def _snapshot(database, kb_id, document_ids, product_ids, index_config_id=None, version_ids=None):
+def _snapshot(database, kb_id, document_ids, index_config_id=None, version_ids=None):
     with connect(database, rows=True, read_only=True) as db:
         db.execute("BEGIN")
         if db.execute("SELECT 1 FROM knowledge_bases WHERE kb_id=?", (kb_id,)).fetchone() is None:
@@ -80,13 +58,6 @@ def _snapshot(database, kb_id, document_ids, product_ids, index_config_id=None, 
             raise RetrievalError("The selected index is unavailable.")
         if not lab and index is not None and (index["kb_id"], index["purpose"], index["status"]) != (kb_id, "production", "ready"):
             raise RetrievalError("The active production index is unavailable.")
-        products = {
-            row["product_id"]: dict(row) | {"aliases": json.loads(row["aliases"])}
-            for row in db.execute("SELECT * FROM products WHERE kb_id=? ORDER BY name,product_id", (kb_id,))
-        }
-        if product_ids is not None:
-            family = product_family(products, product_ids)
-            products = {key: value for key, value in products.items() if key in family}
         if document_ids is not None:
             document_ids = set(document_ids)
             known = {row[0] for row in db.execute("SELECT document_id FROM documents WHERE kb_id=?", (kb_id,))}
@@ -95,7 +66,7 @@ def _snapshot(database, kb_id, document_ids, product_ids, index_config_id=None, 
         versions = {}
         active = {}
         if index is None:
-            return RunScope(kb_id, None, versions, active, products)
+            return RunScope(kb_id, None, versions, active)
 
         records = db.execute(
             "SELECT v.*, d.source_type, d.active_version_id, d.name FROM documents d "
@@ -112,13 +83,7 @@ def _snapshot(database, kb_id, document_ids, product_ids, index_config_id=None, 
             key, document_id = row["version_id"], row["document_id"]
             if document_ids is not None and document_id not in document_ids:
                 continue
-            ids = [item[0] for item in db.execute(
-                "SELECT dp.product_id FROM document_products dp JOIN products p USING(product_id) "
-                "WHERE dp.version_id=? AND p.kb_id=? ORDER BY dp.product_id", (key, kb_id),
-            )]
-            if product_ids is not None and not products.keys() & ids:
-                continue
-            versions[key] = dict(row) | {"product_ids": ids}
+            versions[key] = dict(row)
             if key == row["active_version_id"]:
                 active[document_id] = key
     if lab:
@@ -131,4 +96,4 @@ def _snapshot(database, kb_id, document_ids, product_ids, index_config_id=None, 
         for key, row in versions.items():
             grouped.setdefault(row["document_id"], []).append(key)
         active = {document: keys[0] for document, keys in grouped.items() if len(keys) == 1}
-    return RunScope(kb_id, dict(index), versions, active, products, all_versions=lab)
+    return RunScope(kb_id, dict(index), versions, active, all_versions=lab)

@@ -24,7 +24,6 @@ class SearchSettings(LabInput):
     index_config_id: Identifier | None = None
     mode: Literal["semantic", "keyword", "hybrid"] | None = None
     top_k: Annotated[int, Field(strict=True, ge=1)] | None = None
-    product_ids: Identifiers | None = None
     document_ids: Identifiers | None = None
     version_ids: Identifiers | None = None
     score_threshold: FiniteFloat | None = None

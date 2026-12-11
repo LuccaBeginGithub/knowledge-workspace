@@ -65,11 +65,11 @@ class AgentTests(unittest.TestCase):
         state = events[-3]["snapshot"]
         self.assertEqual(state["citation_message_id"], events[5]["messageId"])
         self.assertEqual(state["citations"][0]["status"], "verified")
-        self.assertEqual(events[6]["delta"], "The value is 42. [C1]")
+        self.assertEqual(events[6]["delta"], "The value is 42. [E1]")
         with connect(self.db, rows=True) as db:
             record = db.execute("SELECT * FROM messages WHERE role='assistant'").fetchone()
         calls = json.loads(record["tool_calls"])
-        self.assertEqual(calls[0]["arguments"], {"document_id": "doc"})
+        self.assertEqual(calls[0]["arguments"], {"document": "Test"})
         self.assertGreater(calls[0]["result_chars"], 0)
         self.assertEqual(record["model_returned"], "fixture-returned-model")
         self.assertEqual(json.loads(record["token_usage"])["total_tokens"], 32)
@@ -110,9 +110,9 @@ class AgentTests(unittest.TestCase):
         self.assertEqual([row["message_id"] for row in history if row["has_agent_trace"]], [success_id, failure_id])
         self.assertTrue(all("agent_trace" not in row for row in history))
         one, two = response["calls"]
-        self.assertEqual([item["role"] for item in one["messages"]], ["system", "user"])
+        self.assertEqual([item["role"] for item in one["messages"]], ["system", "user", "user"])
         self.assertIn("evidence", one["messages"][0]["content"])
-        self.assertEqual(one["messages"][1]["content"], RUN_INPUT["messages"][0]["content"])
+        self.assertEqual(one["messages"][-1]["content"], RUN_INPUT["messages"][0]["content"])
         self.assertEqual(one["reasoning"], "Original provider reasoning continues. [redacted]")
         self.assertEqual(one["reasoning_details"][0]["text"], "Original provider reasoning ")
         self.assertEqual(one["tool_calls"][0]["name"], "read_document")
@@ -156,33 +156,17 @@ class AgentTests(unittest.TestCase):
         self.assertIn("evidence-token", events[-1]["message"])
         self.assertNotIn("The value is 42.", json.dumps(events))
 
-    def test_default_scope_discovers_and_reads_history_with_fresh_evidence(self):
-        comparison = self.run_agent("compare")
-        results = next(event["snapshot"]["citations"] for event in comparison if event["type"] == "STATE_SNAPSHOT")
-        self.assertEqual([(item["version_id"], item["status"]) for item in results],
-                         [("version", "verified"), ("older", "verified")])
-        self.assertEqual([event["toolCallName"] for event in comparison if event["type"] == "TOOL_CALL_START"],
-                         ["list_documents", "read_document", "read_document"])
-        followup = RUN_INPUT | {"runId": "followup", "messages": [
-            {"id": "followup-message", "role": "user", "content": "What did the older file say again?"},
-        ]}
-        stale = self.run_agent("prior-evidence", payload=followup)
-        status = next(event["snapshot"]["citations"][0]["status"] for event in stale if event["type"] == "STATE_SNAPSHOT")
-        self.assertEqual(status, "unsupported")
-        explicit = self.run_agent("history", payload=followup | {"runId": "read-followup"})
-        citation = next(event["snapshot"]["citations"][0] for event in explicit if event["type"] == "STATE_SNAPSHOT")
-        self.assertEqual((citation["version_id"], citation["page_start"], citation["quoted_text"]),
-                         ("older", 6, "The value is 41."))
+    def test_followup_needs_fresh_evidence(self):
+        self.run_agent("plain")
+        events = self.run_agent("prior-evidence")
+        snapshot = next(e["snapshot"] for e in events if e["type"] == "STATE_SNAPSHOT")
+        self.assertEqual(snapshot["citations"], [{"citation_id": "E1", "status": "unsupported", "link": None}])
 
-    def test_run_document_and_product_filters_narrow_access(self):
-        with connect(self.db) as db:
-            db.execute("INSERT INTO products(product_id,kb_id,name) VALUES ('other','default','Other')")
-        for eligible in (["other"], []):
-            events = self.run_agent("history", payload=RUN_INPUT | {
-                "forwardedProps": {"retrievalScope": {"documentIds": ["doc"], "productIds": eligible}},
-            })
-            result = next(event["content"] for event in events if event["type"] == "TOOL_CALL_RESULT")
-            self.assertIn("unavailable", result)
+    def test_document_filter_narrows_inventory(self):
+        payload = RUN_INPUT | {"forwardedProps": {"retrievalScope": {"documentIds": []}}}
+        events = self.run_agent("prior-evidence", payload=payload)
+        result = next(e["content"] for e in events if e["type"] == "TOOL_CALL_RESULT")
+        self.assertIn("No document", result)
         for invalid in ({"documentIds": ["unknown"]}, {"productIds": None}, {"historyVersionIds": ["older"]}):
             events = self.run_agent(payload=RUN_INPUT | {"forwardedProps": {"retrievalScope": invalid}})
             self.assertEqual(events[-1]["code"], "invalid_run")

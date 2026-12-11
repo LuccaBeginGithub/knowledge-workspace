@@ -54,12 +54,12 @@ class LabTests(unittest.TestCase):
         if body["stream"]:
             evidence = [message for message in body["messages"] if message["role"] == "tool"]
             if evidence:
-                self.assertIn('"effective_parameters"', evidence[-1]["content"])
+                self.assertTrue(evidence[-1]["content"].startswith("[E1] "))
                 delta = {"role": "assistant", "content": "The archive light is blue. [E1]"}
                 return httpx.Response(200, stream=Frames([delta], "stop", 1, 0))
             delta = {"role": "assistant", "tool_calls": [{
                 "id": "search-1", "index": 0, "type": "function", "function": {
-                    "name": "search_chunks", "arguments": json.dumps({"query": QUERY, "mode": "keyword", "top_k": 49}),
+                    "name": "search", "arguments": json.dumps({"query": QUERY, "top_k": 5}),
                 },
             }]}
             return httpx.Response(200, stream=Frames([delta], "tool_calls", 0, 0))
@@ -72,7 +72,7 @@ class LabTests(unittest.TestCase):
         })
 
     @staticmethod
-    def embed(config, nodes, names):
+    def embed(config, nodes):
         for node in nodes:
             node.embedding = [1.] + [0.] * 1023
 
@@ -218,8 +218,8 @@ class LabTests(unittest.TestCase):
             self.assertEqual(row["citations"][0]["status"], "verified")
             self.assertGreater(row["token_usage"]["completion_tokens"], 0)
         self.assertEqual(fixed["tool_calls"], [])
-        self.assertEqual(agent["tool_calls"][0]["effective_parameters"]["top_k"], 30)
-        self.assertEqual(agent["tool_calls"][0]["effective_parameters"]["mode"], "keyword")
+        self.assertEqual(agent["tool_calls"][0]["arguments"]["top_k"], 5)
+        self.assertEqual(agent["tool_calls"][0]["name"], "search")
         self.assertEqual(tracer.start_observation.call_count, 5)
         self.assertEqual(tracer.start_observation.return_value.end.call_count, 5)
         self.assertEqual(self.client.get("/conversations").json(), [])

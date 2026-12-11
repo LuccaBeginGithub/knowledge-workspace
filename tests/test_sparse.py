@@ -1,7 +1,6 @@
 import re
 import unittest
 
-from backend.ingestion.indexes import dense_input
 from backend.retrieval.sparse import PHASE_ZERO_PREPROCESSING, sparse_encoder, sparse_text
 from llama_index.core.schema import TextNode
 from spikes.verify_retrieval import KEYWORDS, SAMPLES
@@ -24,9 +23,9 @@ class SparsePreprocessingTests(unittest.TestCase):
         before = node.model_dump()
         sparse = sparse_text(node.text)
         self.assertIn("V13_01_00_10", sparse)
-        self.assertIn("V13.01.00.10", dense_input(node, ["M4T"]))
-        self.assertNotIn("V13_01_00_10", dense_input(node, ["M4T"]))
-        self.assertNotIn("private-id", dense_input(node, ["M4T"]))
+        self.assertIn("V13.01.00.10", node.text)
+        self.assertNotIn("V13_01_00_10", node.text)
+        self.assertNotIn("private-id", node.text)
         self.assertEqual(node.model_dump(), before)
         with self.assertRaises(ValueError):
             sparse_encoder("Qdrant/bm25", PHASE_ZERO_PREPROCESSING | {"version": 2})

@@ -101,24 +101,19 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(client.get("/conversations/thread").json()[0]["content"], "Question")
             self.assertEqual(client.get("/conversations/thread?kb_id=other").status_code, 404)
 
-    def test_workspace_page_read_and_navigation_events(self):
+    def test_workspace_checks_viewer_privately_and_reads_by_title(self):
         def chat(request):
             body = json.loads(request.content)
-            self.assertEqual({tool["function"]["name"] for tool in body["tools"]}, TOOLS | BROWSER_TOOLS)
+            self.assertEqual({tool["function"]["name"] for tool in body["tools"]}, TOOLS)
             results = [message for message in body["messages"] if message["role"] == "tool"]
             if not results:
-                self.assertIn('"active_page":3', body["messages"][-1]["content"])
-                name, args = "read_document", {"document_id": "doc", "version_id": "current", "page": 3}
-            elif len(results) == 1:
-                read = json.loads(results[0]["content"])
-                self.assertEqual((read["page_start"], read["page_end"]), (3, 3))
-                self.assertIn("Page three fact", read["content"])
-                self.assertNotIn("| A | B |", read["content"])
-                name, args = "show_document_version", {"document_id": "doc", "version_id": "old"}
+                self.assertNotIn("active_page", body["messages"][-1]["content"])
+                name, args = "read_document", {"document": "PDF via URL"}
             else:
-                self.assertEqual(json.loads(results[1]["content"])["navigation"]["version_id"], "old")
-                text = "The displayed page contains the documented example. " * 3 + "Page three fact. [E1]"
-                return httpx.Response(200, stream=Frames([{"role": "assistant", "content": text}], "stop", 2, 0))
+                self.assertIn("Page three fact", results[0]["content"])
+                self.assertNotIn("<!-- page", results[0]["content"])
+                text = "The displayed document contains the example. " * 3 + "Page three fact. [E1]"
+                return httpx.Response(200, stream=Frames([{"role": "assistant", "content": text}], "stop", 1, 0))
             return httpx.Response(200, stream=Frames([{"role": "assistant", "tool_calls": [{
                 "id": f"tool-{len(results)}", "index": 0, "type": "function",
                 "function": {"name": name, "arguments": json.dumps(args)},
@@ -136,12 +131,11 @@ class WorkspaceTests(unittest.TestCase):
             events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
             self.assertEqual(events[-1]["type"], "RUN_FINISHED")
             activities = [event["value"] for event in events if event.get("name") == "workspace.activity"]
-            self.assertEqual(activities[0]["arguments"]["page"], 3)
+            self.assertEqual(activities[0]["arguments"]["document"], "PDF via URL")
             self.assertIsInstance(activities[0]["latency_ms"], int)
-            nav = next(event["value"] for event in events if event.get("name") == "workspace.navigation")
-            self.assertEqual((nav["document_id"], nav["version_id"], nav["tab"]), ("doc", "old", "Original"))
+            self.assertFalse(any(e.get("name") == "workspace.navigation" for e in events))
             citations = next(event["snapshot"]["citations"] for event in events if event["type"] == "STATE_SNAPSHOT")
-            self.assertEqual((citations[0]["version_id"], citations[0]["page_start"]), ("current", 3))
+            self.assertEqual((citations[0]["version_id"], citations[0]["page_start"]), ("current", 1))
             self.assertGreater(sum(event["type"] == "TEXT_MESSAGE_CONTENT" for event in events), 1)
             self.assertEqual(client.get("/documents/doc/view").json()["version_id"], "current")
             state["active_page"] = 4

@@ -189,7 +189,7 @@ async def agentic_answer(state, scope, query, trial, result, model, usage):
     agent = create_agent(settings, state.chat_client, query, tools.functions(), lab_prompt=trial.prompt)
     raw = ""
     try:
-        async with agent_workflow(agent, [ChatMessage(role="user", content=query)],
+        async with agent_workflow(agent, [tools.inventory_message(), ChatMessage(role="user", content=query)],
                                   settings.parameters["agent"]["max_tool_calls"]) as handler:
             async for event in handler.stream_events():
                 if isinstance(event, (AgentOutput, AgentStream)):

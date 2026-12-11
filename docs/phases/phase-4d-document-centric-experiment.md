@@ -33,7 +33,7 @@ The title is the only name of a document in the database, the UI, the agent's in
 - **URL sources:** take the URL path, drop a leading locale segment (`cn`, `en`, `zh-tw`, or any `xx` or `xx-yy` code), drop a trailing `.html` or `.htm`, and join the remaining segments with `/`. An empty path uses the host.
 - **Uploaded files:** the original filename.
 - **Uniqueness:** titles are unique within a run snapshot. On a collision, prefix the host, and if still equal, append ` (2)`.
-- The user can rename a title in the UI. No LLM generates titles. No manual product input.
+- Corpus titles derive automatically from the submitted URL. Uploaded files retain their original filename.
 
 Expected for the corpus: `matrice-5t`, `matrice-5t/specs`, `matrice-400/specs`.
 
@@ -163,7 +163,7 @@ Run each question once per arm, then report. Single runs are noisy, so treat dif
 
 Note that arm 3 differs from arm 2 in chunk text, tools, prompt and product handling all at once. Arm 1 versus arm 3 isolates the agent design on identical chunk text. Do not claim which single change helped.
 
-**Questions.** Expected answers are read by the owner from the ingested pages and recorded in STATUS.md before the run.
+**Questions.** Run these verbatim. Record owner grades separately after the trial when available.
 
 1. `Matrice 400 最大信号有效距离` (in `matrice-400/specs`)
 2. `Matrice 5T 最大信号有效距离` (in `matrice-5t/specs`)

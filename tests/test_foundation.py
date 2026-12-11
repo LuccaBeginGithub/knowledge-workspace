@@ -14,10 +14,8 @@ from backend.storage.database import connect, initialize
 
 TABLE_FIELDS = {
     "knowledge_bases": "kb_id name description active_index_config_id config created_at",
-    "products": "product_id kb_id name aliases parent_product_id",
     "documents": "document_id kb_id name source_type canonical_url active_version_id created_at",
-    "document_versions": "version_id document_id version filename raw_hash original_path markdown_path title product_metadata_source status created_at source_url lang",
-    "document_products": "version_id product_id",
+    "document_versions": "version_id document_id version filename raw_hash original_path markdown_path title status created_at source_url lang",
     "index_configs": "index_config_id kb_id collection_name chunk_size chunk_overlap chunking_strategy embedding_model embedding_revision sparse_model document_version_ids purpose status created_at sparse_preprocessing deleted_at status_reason",
     "index_versions": "index_config_id version_id status chunk_count",
     "ingestion_jobs": "job_id kb_id document_id version_id state progress error attempts created_at updated_at operation request_json result_json",
@@ -88,7 +86,6 @@ class FoundationTests(unittest.TestCase):
         with connect(path) as database:
             database.execute("INSERT INTO documents(document_id,kb_id,name,source_type) VALUES ('doc','default','Doc','pdf')")
             invalid_queries = [
-                "INSERT INTO products(product_id,kb_id,name) VALUES ('p','missing','Product')",
                 "UPDATE documents SET source_type='html'",
                 "INSERT INTO document_versions(version_id,document_id,version,status) VALUES ('x','doc','v1','unknown')",
             ]
@@ -107,22 +104,16 @@ class FoundationTests(unittest.TestCase):
         with connect(path) as database:
             original = database.execute("SELECT * FROM knowledge_bases WHERE kb_id='default'").fetchone()
             database.execute("INSERT INTO knowledge_bases(kb_id,name) VALUES ('other','Other')")
-            database.execute("INSERT INTO products(product_id,kb_id,name) VALUES ('prod','other','Product')")
             database.execute("INSERT INTO documents(document_id,kb_id,name,source_type) VALUES ('doc','other','Doc','pdf')")
             database.execute("INSERT INTO document_versions(version_id,document_id,version,title,status) "
                              "VALUES ('version','doc','v1','Firmware V13.01.00.10','processing')")
-            database.execute("INSERT INTO document_products(version_id,product_id) VALUES ('version','prod')")
         initialize(self.settings.data_dir)
         with connect(path, read_only=True) as database:
             self.assertEqual(database.execute("SELECT * FROM knowledge_bases WHERE kb_id='default'").fetchall(),
                              [original])
             self.assertEqual(database.execute("SELECT kb_id,name,active_index_config_id FROM knowledge_bases "
                                               "WHERE kb_id='other'").fetchone(), ("other", "Other", None))
-            self.assertEqual(database.execute("SELECT product_id,kb_id,name FROM products").fetchone(),
-                             ("prod", "other", "Product"))
             self.assertEqual(database.execute("SELECT document_id,kb_id,name,active_version_id FROM documents").fetchone(),
                              ("doc", "other", "Doc", None))
             self.assertEqual(database.execute("SELECT document_id,version,title FROM document_versions").fetchone(),
                              ("doc", "v1", "Firmware V13.01.00.10"))
-            self.assertEqual(database.execute("SELECT version_id,product_id FROM document_products").fetchone(),
-                             ("version", "prod"))

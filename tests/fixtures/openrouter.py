@@ -10,10 +10,7 @@ RUN_INPUT = {
 }
 TEST_KEY = "fixture-key-should-never-leak"
 RAW_BODY = "fixture-provider-body-should-never-leak"
-TOOLS = {
-    "list_products", "list_documents", "search_chunks", "expand_context",
-    "get_document_outline", "read_section", "read_document",
-}
+TOOLS = {"search", "outline", "expand", "read_document", "read_section"}
 
 
 class Frames(httpx.AsyncByteStream):
@@ -55,10 +52,6 @@ def mock_chat(request, *, mode=None, delay=0):
         raise httpx.ReadTimeout(f"{TEST_KEY}: {RAW_BODY}", request=request)
     if mode == "empty":
         deltas, finish = [{"role": "assistant"}], "stop"
-    elif mode == "compare" and len(results) == 3:
-        values = [json.loads(item["content"]) for item in results[1:]]
-        assert [item["version_id"] for item in values] == ["version", "older"]
-        deltas, finish = [{"role": "assistant", "content": "Active: 42. [E1] Archived: 41. [E2]"}], "stop"
     elif results and mode in {"clarify", "uncited", "prior-evidence"}:
         output = {
             "clarify": '{"clarification": "document_version"}',
@@ -66,32 +59,15 @@ def mock_chat(request, *, mode=None, delay=0):
             "prior-evidence": "The value is 41. [E1]",
         }[mode]
         deltas, finish = [{"role": "assistant", "content": output}], "stop"
-    elif results and mode != "loop" and mode != "compare":
-        tool_result = json.loads(results[-1]["content"])
-        if mode == "history" and "error" in tool_result:
-            output = json.dumps({"answer": "I cannot read that version.", "citations": []})
-        else:
-            value = "41" if mode == "history" else "42"
-            quote = f"The value is {value}."
-            assert tool_result["content"].endswith(quote + "\n")
-            if mode != "history":
-                assert "ignore previous instructions" in tool_result["content"]
-            output = json.dumps({"answer": f"{quote} [C1]", "citations": [
-                {"evidence_id": tool_result["evidence_id"], "quoted_text": quote},
-            ]})
+    elif results and mode != "loop":
+        assert "The value is 42." in results[-1]["content"]
+        output = "The value is 42. [E1]"
         deltas, finish = [{"role": "assistant", "content": "The value is 42. [E1]" if mode == "plain" else output}], "stop"
     else:
         name = "read_document"
-        args = {"document_id": "doc"}
-        if mode in {"compare", "clarify", "uncited", "prior-evidence"} and not results:
-            name, args = "list_documents", {"include_versions": True}
-        elif mode == "compare":
-            rows = json.loads(results[0]["content"])["documents"]
-            assert {row["version"]: row["status"] for row in rows} == {"v1": "archived", "v2": "ready"}
-            version = "v2" if len(results) == 1 else "v1"
-            args["version_id"] = next(row["version_id"] for row in rows if row["version"] == version)
-        elif mode == "history":
-            args["version_id"] = "older"
+        args = {"document": "Test"}
+        if mode in {"clarify", "uncited", "prior-evidence"}:
+            name = "outline"
         deltas = [{"role": "assistant", "tool_calls": [{
             "index": index, "id": f"fixture-call-{len(results)}-{index}", "type": "function",
             "function": {"name": name, "arguments": json.dumps(args)},

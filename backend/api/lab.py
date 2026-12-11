@@ -34,10 +34,9 @@ def indexes(request: Request, kb_id: KB = "default"):
             "JOIN documents d USING(document_id) WHERE d.kb_id=? AND v.status IN ('ready','archived') "
             "ORDER BY d.name,v.created_at,v.rowid", (kb_id,),
         ).fetchall()
-        products = db.execute("SELECT product_id,name FROM products WHERE kb_id=? ORDER BY name", (kb_id,)).fetchall()
     defaults = desired_index(state.settings)
     return {"active_index_config_id": active_id, "indexes": [public_index(row) for row in rows],
-            "versions": [dict(row) for row in versions], "products": [dict(row) for row in products],
+            "versions": [dict(row) for row in versions],
             "choices": {"chunk_sizes": CHUNK_SIZES, "chunk_overlaps": CHUNK_OVERLAPS, "strategies": CHUNK_STRATEGIES,
                         "embedding_models": [defaults["embedding_model"]], "sparse_models": [defaults["sparse_model"]],
                         "llm_models": [state.settings.model_name] if state.settings.chat_configured else [],

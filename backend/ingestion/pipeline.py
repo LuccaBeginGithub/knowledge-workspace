@@ -13,7 +13,7 @@ from backend.ingestion.indexes import (
     CONFIG_KEYS, Indexes, active_index, desired_index, experiment_config, experiment_dependencies, point_filter,
 )
 from backend.ingestion.jobs import IngestionError
-from backend.ingestion.products import extract_product_metadata
+from backend.ingestion.titles import allocate_title
 from backend.ingestion.readers import canonical_markdown, parse
 from backend.storage.database import connect
 from backend.storage.files import BLOCK_SIZE, atomic_write, contained, original_path, parsed_path, stage_path
@@ -21,17 +21,9 @@ from backend.storage.files import BLOCK_SIZE, atomic_write, contained, original_
 
 def version_row(connection, version_id):
     return connection.execute(
-        "SELECT v.*, d.kb_id, d.canonical_url FROM document_versions v "
+        "SELECT v.*, d.kb_id, d.canonical_url, d.name FROM document_versions v "
         "JOIN documents d ON d.document_id=v.document_id WHERE v.version_id=?", (version_id,),
     ).fetchone()
-
-
-def version_products(connection, version_id):
-    rows = connection.execute(
-        "SELECT p.product_id,p.name FROM products p JOIN document_products dp ON dp.product_id=p.product_id "
-        "WHERE dp.version_id=? ORDER BY p.product_id", (version_id,),
-    ).fetchall()
-    return [row[0] for row in rows], [row[1] for row in rows]
 
 
 def indexed_version(connection, config, version_id, count):
@@ -105,31 +97,18 @@ class Pipeline:
                                (version_id,))
 
         self.update(job, "Parsing")
-        markdown, title, lang = parse(
+        markdown, _, lang = parse(
             contained(self.root, row["original_path"]), self.parsing, source_url=row["source_url"],
             raw_hash=row["raw_hash"], fallback_title=Path(row["filename"]).stem,
         )
         canonical = canonical_markdown(markdown, document_id=document_id, version_id=version_id,
-                                       version=version, title=title)
+                                       version=version, title=row["name"])
         relative = parsed_path(document_id, version)
         encoded = canonical.encode()
         atomic_write(contained(self.root, relative), (encoded,), len(encoded))
-        self.update(job, "Extracting Metadata")
         with connect(self.database, rows=True) as connection:
-            metadata = extract_product_metadata(kb_id, row["filename"], row["source_url"], markdown,
-                                                request.get("product_ids"), connection=connection)
-            connection.execute(
-                "UPDATE document_versions SET markdown_path=?,title=?,product_metadata_source=?,lang=? WHERE version_id=?",
-                (relative, title, metadata["source"], lang, version_id),
-            )
-            if metadata["requires_confirmation"]:
-                connection.execute("UPDATE document_versions SET status='failed' WHERE version_id=?", (version_id,))
-                self.update(job, "Failed", error="Confirm the product selection and retry this job.",
-                            result=metadata, connection=connection)
-                return
-            connection.execute("DELETE FROM document_products WHERE version_id=?", (version_id,))
-            connection.executemany("INSERT INTO document_products(version_id,product_id) VALUES (?,?)",
-                                   [(version_id, product_id) for product_id in metadata["product_ids"]])
+            connection.execute("UPDATE document_versions SET markdown_path=?,title=?,lang=? WHERE version_id=?",
+                               (relative, row["name"], lang, version_id))
             row = dict(version_row(connection, version_id))
 
         config = self.indexes.for_ingestion(kb_id)
@@ -182,6 +161,7 @@ class Pipeline:
         if existing is None:
             self.update(job, "Deduplicating")
             with connect(self.database, rows=True) as connection:
+                connection.execute("BEGIN IMMEDIATE")
                 match = duplicate(connection, job["kb_id"], name=name, raw_hash=raw_hash, url=url,
                                   document_id=request.get("document_id"))
                 if match:
@@ -200,7 +180,7 @@ class Pipeline:
                 else:
                     connection.execute(
                         "INSERT INTO documents(document_id,kb_id,name,source_type,canonical_url) VALUES (?,?,?,?,?)",
-                        (doc_id, job["kb_id"], name or url, "url" if url else request["extension"], url),
+                        (doc_id, job["kb_id"], allocate_title(connection, job["kb_id"], url, name), "url" if url else request["extension"], url),
                     )
                 connection.execute(
                     "INSERT INTO document_versions(version_id,document_id,version,filename,raw_hash,status) "
@@ -227,21 +207,18 @@ class Pipeline:
             )
 
     def chunk_version(self, row, config):
-        version_id = row["version_id"]
-        with connect(self.database) as connection:
-            product_ids, names = version_products(connection, version_id)
         canonical = contained(self.root, row["markdown_path"]).read_text(encoding="utf-8")
         metadata = {key: row[key] for key in ("kb_id", "document_id", "version_id", "version",
                                               "filename", "source_url", "title", "lang")}
-        nodes = build_chunks(canonical, metadata | {"product_ids": product_ids}, config,
+        nodes = build_chunks(canonical, metadata, config,
                              tokenizer(config["embedding_model"], config["embedding_revision"]))
-        return canonical, nodes, names
+        return canonical, nodes
 
     def index_version(self, job, row, config):
         self.update(job, "Chunking")
-        _, nodes, names = self.chunk_version(row, config)
+        _, nodes = self.chunk_version(row, config)
         self.update(job, "Embedding")
-        self.indexes.embed(config, nodes, names)
+        self.indexes.embed(config, nodes)
         self.update(job, "Indexing")
         self.indexes.add(config, nodes)
         self.update(job, "Validating")
@@ -407,8 +384,7 @@ class Pipeline:
             connection.execute("BEGIN IMMEDIATE")
             for row in versions:
                 version_id = row["version_id"]
-                for table in ("document_products", "index_versions"):
-                    connection.execute(f"DELETE FROM {table} WHERE version_id=?", (version_id,))
+                connection.execute("DELETE FROM index_versions WHERE version_id=?", (version_id,))
             connection.execute("UPDATE documents SET active_version_id=NULL WHERE document_id=? AND kb_id=?",
                                (document_id, kb_id))
             connection.execute("UPDATE ingestion_jobs SET document_id=NULL,version_id=NULL WHERE document_id=?",

@@ -1,6 +1,5 @@
 import json
 import math
-import re
 from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
@@ -16,7 +15,6 @@ from backend.storage.database import connect
 
 EMBEDDING_REVISION = "f57bff507cba2367b3afbfbc9847736d3f2479cb"
 QUERY_INSTRUCTION = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
-TECHNICAL_VERSION = re.compile(r"(?<![A-Za-z0-9])V?\d+(?:\.\d+){2,}(?![A-Za-z0-9])", re.I)
 DENSE = "text-dense"
 SPARSE = "text-sparse-new"
 CONFIG_KEYS = ("chunk_size", "chunk_overlap", "chunking_strategy", "embedding_model", "embedding_revision",
@@ -40,15 +38,6 @@ def desired_index(settings, overrides=None):
         "embedding_revision": EMBEDDING_REVISION, "sparse_model": qdrant["sparse_model"],
         "sparse_preprocessing": json.dumps(qdrant["sparse_preprocessing"], sort_keys=True),
     }
-
-
-def dense_input(node, product_names):
-    metadata = node.metadata
-    context = [metadata["title"], " / ".join(metadata["heading_path"]), ", ".join(product_names)]
-    versions = list(dict.fromkeys(TECHNICAL_VERSION.findall(node.text)))
-    if versions:
-        context.append(", ".join(versions))
-    return "\n".join([*(part for part in context if part), node.text])
 
 
 @lru_cache(maxsize=2)
@@ -139,11 +128,11 @@ class Indexes:
             raise IngestionError("Rebuild the production index for the configured sparse preprocessing before importing.")
         return dict(current)
 
-    def embed(self, config, nodes, product_names):
+    def embed(self, config, nodes):
         options = self.settings.parameters["embedding"]
         model = embedding_model(config["embedding_model"], config["embedding_revision"],
                                 options["dimensions"], options["batch_size"])
-        texts = [dense_input(node, product_names) for node in nodes]
+        texts = [node.text for node in nodes]
         vectors = model.get_text_embedding_batch(texts)
         for node, vector in zip(nodes, vectors, strict=True):
             if len(vector) != options["dimensions"] or not math.isclose(math.hypot(*vector), 1, abs_tol=1e-5):
@@ -159,7 +148,7 @@ class Indexes:
                 )},
                 sparse_vectors_config={SPARSE: models.SparseVectorParams(modifier=models.Modifier.IDF)},
             )
-        for field in ("document_id", "version_id", "product_ids", "chunk_index"):
+        for field in ("document_id", "version_id", "chunk_index"):
             schema = models.PayloadSchemaType.INTEGER if field == "chunk_index" else models.PayloadSchemaType.KEYWORD
             self.client.create_payload_index(name, field, schema, wait=True)
 

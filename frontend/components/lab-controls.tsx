@@ -90,11 +90,6 @@ export function SearchControls({ catalog, value, onChange }: {
       onChange={event => onChange({ ...value, top_k: Number(event.target.value) })} /></label>
     <label className="field">Score threshold<input type="number" step="any" placeholder="Any score" value={value.score_threshold ?? ""}
       onChange={event => onChange({ ...value, score_threshold: event.target.value === "" ? null : Number(event.target.value) })} /></label>
-    <label className="field">Product<select value={value.product_ids?.[0] ?? ""}
-      onChange={event => onChange({ ...value, product_ids: event.target.value ? [event.target.value] : null })}>
-      <option value="">All products</option>
-      {catalog.products.map(product => <option key={product.product_id} value={product.product_id}>{product.name}</option>)}
-    </select></label>
     <label className="field">Document<select value={value.document_ids?.[0] ?? ""}
       onChange={event => onChange({ ...value, document_ids: event.target.value ? [event.target.value] : null, version_ids: null })}>
       <option value="">All documents</option>
