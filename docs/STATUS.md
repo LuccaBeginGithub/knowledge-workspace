@@ -818,7 +818,7 @@ The runner executed all 30 arm/question cells as specified: 29 applicable cells,
 
 ## Phase 4d, step 7, measured comparison, 2026-12-11
 
-State: measured comparison complete. Formal owner grades are pending. All four failures are included in the totals. Cost and token coverage count provider calls with reported figures. The first original Q1 call had no returned generation ID, HTTP status or usage, so its charge and tokens are unknown.
+State: measured comparison complete. The verified implementation and evaluation harness are at `81fc2560b1792c52544d494e9158c78ac16ed8a3` on `experiment/document-centric-rag`. The owner master and original arm are both at `0ebf25b3748a8b6fcdee3a4daae7271131bd6b93`. Formal owner grades are pending. All four failures are included in the totals. Cost and token coverage count provider calls with reported figures. The first original Q1 call had no returned generation ID, HTTP status or usage, so its charge and tokens are unknown.
 
 | Cases | Arm | Turns | Answered | Tool calls | Fixed retrievals | LLM calls | Input tokens | Output tokens | Usage coverage | Total sec | Median sec | Known USD | Cost coverage |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
