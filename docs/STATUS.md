@@ -733,3 +733,29 @@ Result. Agent Activity is attached to each new Copilot answer or failed attempt.
 Decisions made. Capture the serialized messages and streamed response fields at the existing OpenRouter HTTP client. The configured request, model and agent budgets remain the same. Trace storage excludes HTTP credentials and provider error bodies. It redacts configured API credentials if they appear in captured text.
 
 Verification. A live `deepseek/deepseek-v4.1-flash-1017` agent run returned reasoning on two of three calls. OpenRouter returned 60 and 38 reasoning characters with five and four structured reasoning details. LlamaIndex preserved those 98 characters as thinking deltas and blocks. The first call returned no reasoning. Playwright exercised a mocked HTTP 429 after a successful tool call, then inspected the full tool result and the successful retry. Both traces remained attached after reload. The offline suite passed all 55 tests. Frontend lint and TypeScript checks passed.
+## Phase 4d, step 0, 2026-12-11
+
+State: blocked before the master fast-forward. The owner's checkout is on `7eff0c0a41a339a6e3c56c00b32ea2edca7e3781`. The repair candidate is `c5c9e928d5684587a8f037faef5fc1c351019bf0` on `fix/phase-4d-citation-behavior`, in the sibling `knowledge-workspace-4d-master-fix` worktree. The [revised plan](plans/phase-4d.md) is on the experiment branch.
+
+| Verification on the repair candidate | Result |
+| --- | --- |
+| `uv run --locked python -m unittest discover -s tests` | Exit 0, 54 passed. The pre-commit hook also ran all 54 successfully. |
+| `pnpm --dir frontend lint` and `pnpm --dir frontend exec tsc --noEmit` | Both exited 0. |
+| Mocked provider requests through `POST /agent/run` | Two single-call responses with optional tool choice and zero tool calls. The greeting and the answer with an unknown `[E999]` marker each streamed and persisted verbatim. The latter produced an unsupported citation with a null link. |
+| Owner checkout `git status --short --branch` compared with `git diff --name-only master fix/phase-4d-citation-behavior` | Seven modified paths in common. No merge or rebase was attempted. |
+
+**Overlapping paths**
+
+- `backend/agent/records.py`
+- `backend/agent/stream.py`
+- `backend/api/conversations.py`
+- `backend/storage/database.py`
+- `frontend/components/copilot.tsx`
+- `tests/test_agent.py`
+- `tests/test_foundation.py`
+
+**Decisions made**
+
+- Persist `missing_citations` separately from answer text and token usage. A delivered answer without any in-text citation marker gets 1. An answer containing a marker gets 0. The validation record tracks unsupported markers independently. Earlier rows and failed attempts without a delivered answer have no measurement.
+- Keep new plain-text evidence markers and existing structured citation markers clickable when verified. The citation validator returns the model's plain text verbatim and preserves the answer field of the existing structured response format.
+- Apply the file-level stop even where different lines might merge cleanly. The isolated candidate remains available. Creating the original-arm worktree, rebasing the experiment, ingesting the three URLs and collecting trial runs all depend on the fast-forward. There are zero experimental ingestions and zero measured runs, so no failed runs or comparative results are available.
