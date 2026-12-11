@@ -793,4 +793,92 @@ The paired index audit visited all 86 experimental points and all three version-
 - Bind the title to the logical document at import inside the SQLite transaction. Preserve upload filenames for inputs with no URL. Strip locales and HTML extensions from URL titles and resolve collisions per knowledge base.
 - Count the heading prefix within the chunk budget and retain the full source path in the private payload. Pagination uses a one-based child ordinal for outlines and the previous character continuation for reads.
 - Use the merged trace event and typed AG-UI snapshot for integration tests. Replaced the old positional snapshot assertion. A second test fixture initially encoded the two newline separators as literal backslashes. Corrected the fixture against the captured Top-5 wire request.
-- The live Q9 document run emitted parallel tool requests and returned the same E1 label from concurrent reads. It ended at the tool-call limit without delivering an answer. After measurement, serialized tool execution per run and added a concurrent-label regression. No successful measured turn had a repeated issued label. Post-run changes also restored private search timing and effective parameters for the Lab, hardened launcher destination checks, and excluded generated page annotations from quoted chunk evidence. Scored calls were never repeated or prompt-tuned.
+- The live Q9 document run emitted parallel tool requests and returned the same E1 label from concurrent reads. It ended at the tool-call limit without delivering an answer. After measurement, serialized tool execution per run and added a concurrent-label regression. No successful measured turn had a repeated issued label. Post-run checks also covered direct leaf outlines (a size-only response), restored private search timing and effective parameters for the Lab, hardened launcher destination checks, and excluded generated page annotations from quoted chunk evidence. Scored calls were never repeated or prompt-tuned.
+
+## Phase 4d, steps 5–6, ingestion and measured trials, 2026-12-11
+
+State: done. Implementation and deterministic regression commit on the experiment branch: `230857fae54e68a07feebd74819ab83358ed4dfb`. Both HTTP backends ran native ingestion against the same three official URLs. The registered baseline product `matrice_5t` (`21d2f0234e464dd38c1f9c5d4c8a7c5a`) covers the first two rows. `matrice_400` (`ac8da2aa6ee34bbfa93c86c1c97450f6`) covers the third. Every job reached Ready on its first attempt. The raw source hashes and parsed Markdown bodies matched pairwise. Application front matter is arm-specific.
+
+| URL-derived title | Original chunks | Document-centric chunks | Markdown body characters |
+| --- | ---: | ---: | ---: |
+| matrice-5t | 6 | 6 | 1,366 |
+| matrice-5t/specs | 43 | 46 | 10,555 |
+| matrice-400/specs | 34 | 34 | 8,717 |
+| Total | 83 | 86 | 20,638 |
+
+The physical collection names are `test_4d_original_119bb5b42d855d0bb635a3e21dcf6ec9` and `test_4d_document_2cec6e1fb22856cc95ce1bb607922b7f`. Top-5 shared the latter. Settings were 256 tokens, overlap 0, Markdown then sentence splitting, normalized 1,024-dimensional `Qwen/Qwen3-Embedding-0.6B` at `f57bff507cba2367b3afbfbc9847736d3f2479cb`, Qdrant BM25 with `han_bigrams_dotted_firmware` v1, and hybrid reciprocal rank fusion. Both agents used `deepseek/deepseek-v4.1-flash-1017`, temperature 0.1, 120 seconds, 10 tool calls, 16,000 evidence tokens and 2,048 maximum output tokens. [Corpus hashes, paths, IDs and index membership](../results/corpus-audit.json)
+
+The runner executed all 30 arm/question cells as specified: 29 applicable cells, 31 measured turns, 27 delivered answers, four recorded failures. Q1–Q9 used fresh conversations. For each agent the two Q10 turns share a thread. Fixed Top-5 has no Q10. Raw final model output equaled delivered text on all 27 successful turns.
+
+**Reproduction**
+
+- From the intended linked checkout launch `uv run --locked python <experiment-worktree>/eval/server.py` with `EVAL_ARM=original` or `document`, `EVAL_DATA_DIR=$PWD/data-4d`, `EVAL_DB=$PWD/data-4d/app.db`, the matching `EVAL_COLLECTION=test_4d_original` or `test_4d_document`, port 8014 or 8015 in `EVAL_PORT`, and the owner checkout in `EVAL_SETTINGS_ROOT`. The original imports its detached code. Credentials stay in settings.
+- On an empty isolated store, `uv run --locked python eval/ingest_corpus.py http://127.0.0.1:8014` and the same command on 8015 each completed three jobs. The measured stores and ignored result files remain available locally. The temporary servers were shut down after verification.
+- `uv run --locked python eval/compare.py <arm> <url> <that-arm-db>` wrote a row per turn. `python -m eval.costs ../knowledge-workspace`, `python -m eval.audit_corpus`, `python -m eval.audit_index`, `python -m eval.audit_tools` and `python -m eval.report` ran under the same locked uv environment. Cost verification uses the existing generation IDs. It makes no model requests.
+
+## Phase 4d, step 7, measured comparison, 2026-12-11
+
+State: measured comparison complete. Formal owner grades are pending. All four failures are included in the totals. Cost and token coverage count provider calls with reported figures. The first original Q1 call had no returned generation ID, HTTP status or usage, so its charge and tokens are unknown.
+
+| Cases | Arm | Turns | Answered | Tool calls | Fixed retrievals | LLM calls | Input tokens | Output tokens | Usage coverage | Total sec | Median sec | Known USD | Cost coverage |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Q1–Q9 | top5 | 9 | 9 | 0 | 9 | 9 | 7790 | 3046 | 9/9 | 22.49 | 2.74 | 0.00186988 | 9/9 |
+| Q1–Q9 | original | 9 | 6 | 35 | 0 | 31 | 156689 | 5705 | 30/31 | 73.39 | 7.43 | 0.01494455 | 30/31 |
+| Q1–Q9 | document-centric | 9 | 8 | 20 | 0 | 20 | 43435 | 4088 | 20/20 | 34.45 | 3.23 | 0.00417250 | 20/20 |
+| Q10 | original | 2 | 2 | 9 | 0 | 8 | 34880 | 1472 | 8/8 | 18.0 | 9.0 | 0.00313024 | 8/8 |
+| Q10 | document-centric | 2 | 2 | 2 | 0 | 4 | 7359 | 450 | 4/4 | 6.21 | 3.1 | 0.00047764 | 4/4 |
+
+**Observed outcomes**
+
+| Case | Fixed Top-5 | Original agent | Document-centric agent |
+| --- | --- | --- | --- |
+| Q1 · 400 range | Correct principal ranges. Added strong-interference range starts at 5 km; the page says 1.5 km. | Chat error, zero executed tools. | Returned both regulatory ranges and their conditions. |
+| Q2 · 5T range | Returned 40 km IC and 20 km CE/SRRC/MIC. | Evidence-token limit after eight tools. | Returned the two source ranges with the page's IC qualifier. |
+| Q3 · absent 350 RTK | Reported missing model. | Reported missing model. | Reported missing model and identified its additional examples as different models. |
+| Q4 · compare flight times | Returned 59 minutes for both. | Returned 59 minutes for both. | Returned 59 minutes for both. |
+| Q5 · whole transmission section | Partial. Omitted both range subsections and download rates, and left a frequency band incomplete. | Read the section and returned all eight parameter groups. | Search followed by a section read. Returned all eight parameter groups. |
+| Q6 · English question | Answered in English with 40 km FCC and 20 km CE/SRRC/MIC. | Answered in English with the two ranges. | Returned the two ranges in Chinese. |
+| Q7 · inventory | Interpreted “文件” as file formats and listed exFAT/JPEG/MP4. | Listed three documents; both evidence markers were flagged unsupported. | Listed the three inventory titles, zero tools. |
+| Q8 · greeting | Direct greeting after the automatic retrieval. | Direct greeting, zero tools. | Direct greeting, zero tools. |
+| Q9 · what do you know | Retrieved navigation and trademark fragments and incorrectly generalized that no specific 400 parameters were available. | Evidence-token limit after five tools. | Tool-call limit after ten tools. |
+| Q10.1 · 400 flight time | N/A | Returned 59 minutes. | Returned 59 minutes. |
+| Q10.2 · 5T follow-up | N/A | Resolved 5T and returned 59 minutes. | Resolved 5T and returned 59 minutes. |
+
+The `tool calls this run` column counts executed model tools. Q1–Q6 in fixed Top-5 are the only delivered factual answers with zero model tool calls. Each had one automatic hybrid retrieval. No agent answered a factual turn without a tool in this sample. The original Q1 failure is distinguishable from a zero-tool answer. Each eligible cell ran once. The original and document-centric agents differ in product handling, prompt, tools and chunk inputs together. These measurements cannot attribute the outcome to a single change.
+
+| Failed turn | Run ID | Recorded outcome |
+| --- | --- | --- |
+| Original Q1 | `1a88c826b6724127924867d15a4d665c` | Chat request failed. No provider response metadata. |
+| Original Q2 | `4f42f6b4b45f4065887d246777030670` | Evidence-token limit. |
+| Original Q9 | `19807b23d10c407ba89a01a6cb69acf9` | Evidence-token limit. |
+| Document-centric Q9 | `6891705c3555494085088c448fb8761a` | Tool-call limit. Parallel reads duplicated E1 in this failed trace. |
+
+**Trace and size checks**
+
+The first actual system messages were 382 tokens for original, 212 for document-centric and 56 for Top-5, using the same pinned Qwen tokenizer. The experimental inventory added 29 tokens. Provider-reported inputs also include message formatting, tool schemas, evidence and conversation history.
+
+| Output | Largest measured live | Offline boundary fixture |
+| --- | --- | --- |
+| Search | 1,786 Qwen tokens | 1,830 tokens, 7 of 8 long hits and a truncation notice |
+| Outline | 550 Qwen tokens, 40 lines | 352 tokens, 40 lines, continuation from child 40 |
+| Read | 1,975 characters | 3,946 characters, at a complete table row with a continuation |
+
+All five tools were inspected at the provider-message boundary. The live runs selected search, outline and read_section. A mock provider exercised those three plus read_document, expand and an unknown-title error. The model saw plain text, evidence labels, heading paths and documented continuation controls. The provider function-call envelope carries its own protocol identifiers. Citation records and the UI retain the exact version and source span. Locally retained evidence is outside Git as requested.
+
+- [Merged per-turn table](../results/merged.md), [side-by-side answers](../results/answers.md), [cost and latency totals](../results/metrics.md).
+- [Original trials](../results/original.json), [document-centric trials](../results/document-centric.json), [fixed Top-5 trials](../results/top5.json).
+- Full experimental traces for [Q1](../results/trace-Q1.json), [Q3](../results/trace-Q3.json), [Q5](../results/trace-Q5.json) and [Q7](../results/trace-Q7.json).
+- [Exact tool text and token counts](../results/tool-samples.json), [mock tool trace](../results/fixture-tool-trace.json), [boundary sizes](../results/boundary-audit.json), [encoder replay](../results/index-audit.json).
+
+**Verification**
+
+- `uv run --locked python -m unittest discover -s tests` exited 0 in both worktrees. Original 55/55. Experimental 64/64. The experimental suite includes title/collision rules, real Qdrant sparse-callback capture against an in-memory collection, label ordering, section pagination, provenance, version-local expansion, the five wire contracts and the one-call fixed arm.
+- Frontend lint and TypeScript exited 0 on integrated master and the experimental branch. The experimental production build exited 0.
+- Playwright restored the measured Q7 conversation, verified the three actual titles, restored Q1, and opened its first citation at version `e262c6a2c23543589c7d3978721cb134`. Settings contained the production index controls. A separate HTTP-mocked upload and retry survived reload, required no product field, and issued no product requests while visiting Workspace, Retrieval Lab and Settings.
+- At the final integrity check the owner's `data/app.db` still had SHA-256 `9e33fe4dfd37d8b6ea2a222113e66cbdc729b00069962d25353e23f25b15748b`. No WAL or journal was present. `dji_production` still pointed to `dji_production_7fc6762ee5b35b9681e1580549e1683f` with exactly 44 points. Owner master and detached original both had clean Git status.
+
+**Decisions made**
+
+- Preserve all measured failures and report known costs with coverage. OpenRouter returned generation charges for 71 of 72 provider calls across the three arms. The missing receipt belongs to original Q1. The merged table records its cost as unknown.
+- Leave owner grades pending and record post-run source checks separately. Single trials do not establish a general accuracy ranking. No answer key was created and no prompt was changed in response to these measurements.
+- Keep the experimental implementation and reproducible evaluation scripts in Git. Preserve full trial traces and derived reports in this worktree’s ignored `results/` folder.

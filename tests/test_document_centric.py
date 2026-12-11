@@ -58,6 +58,7 @@ class DocumentToolsTests(unittest.TestCase):
         self.assertTrue(outline("manual")[0].startswith("Parent (2 subsections"))
         self.assertEqual(len(outline("manual", "Parent")[0].splitlines()), 2)
         self.assertRegex(outline("manual", "A")[0], r"^Parent > A > Leaf \(~\d+ characters\)$")
+        self.assertRegex(outline("manual", "A > Leaf")[0], r"^~\d+ characters$")
         self.assertIn("first", self.tools.read_section("manual", "manual > A > Leaf")[0])
         with self.assertRaisesRegex(RetrievalError, "Ambiguous.*Parent > A > Leaf.*Parent > B > Leaf"):
             self.tools.read_section("manual", "Leaf")

@@ -119,6 +119,9 @@ class RunTools:
         start = max(0, offset-1)
         if start > len(children):
             raise RetrievalError("Outline offset out of range.")
+        if parent and not children:
+            size = sum(map(len, lines[parent.start_line:parent.end_line]))
+            return f"~{size:,} characters", {}
         left = children[start:]
         limit = self.limits["outline_lines"]
         shown = left[:limit-1] if len(left) > limit else left
