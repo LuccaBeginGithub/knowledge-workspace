@@ -4,6 +4,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from llama_index.core.llms import ChatMessage
 
+from backend.agent.citations import missing_citations
 from backend.retrieval.scope import RetrievalError
 from backend.storage.database import connect
 
@@ -43,9 +44,10 @@ class RunRecord:
                        (uuid4().hex, self.conversation_id, question))
             db.execute(
                 "INSERT INTO messages(message_id,conversation_id,role,content,tool_calls,citations,"
-                "model_requested,model_returned,latency_ms,token_usage,error,agent_trace) "
-                "VALUES (?,?, 'assistant',?,?,?,?,?,?,?,?,?)",
+                "model_requested,model_returned,latency_ms,token_usage,error,agent_trace,missing_citations) "
+                "VALUES (?,?, 'assistant',?,?,?,?,?,?,?,?,?,?)",
                 (message_id, self.conversation_id, answer, json.dumps(calls, ensure_ascii=False),
                  json.dumps(citations, ensure_ascii=False), self.model, self.model_returned, latency_ms,
-                 json.dumps(usage) if usage is not None else None, error, json.dumps(trace, ensure_ascii=False)),
+                 json.dumps(usage) if usage is not None else None, error, json.dumps(trace, ensure_ascii=False),
+                 missing_citations(answer) if answer and not error else None),
             )

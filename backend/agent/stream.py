@@ -26,7 +26,7 @@ from llama_index.protocols.ag_ui.utils import ag_ui_message_to_llama_index_messa
 
 from backend.agent.citations import is_version_clarification, validated_answer
 from backend.agent.factory import create_agent
-from backend.agent.prompts import chinese_question, evidence_gap, version_clarification
+from backend.agent.prompts import version_clarification
 from backend.agent.records import RunRecord
 from backend.agent.tools import RunTools
 from backend.agent.trace import capture_calls, run_trace
@@ -115,7 +115,6 @@ async def run_events(payload, settings, client, tracing, database, indexes):
     llm_calls, tool_results = [], []
     error = None
     announced = set()
-    navigated = False
     try:
         if not payload.messages or payload.messages[-1].role != "user":
             raise RetrievalError("A run needs a user question.")
@@ -159,7 +158,6 @@ async def run_events(payload, settings, client, tracing, database, indexes):
                                 if activity := detail.get("activity"):
                                     yield CustomEvent(name="workspace.activity", value={"toolCallId": event.tool_id} | activity)
                                 if target := detail.get("navigation"):
-                                    navigated = True
                                     yield CustomEvent(name="workspace.navigation", value=target)
                             yield ToolCallResultEvent(
                                 message_id=uuid4().hex, tool_call_id=event.tool_id,
@@ -176,10 +174,7 @@ async def run_events(payload, settings, client, tracing, database, indexes):
                     elif is_version_clarification(raw_answer):
                         answer = version_clarification(question)
                     else:
-                        gap = evidence_gap(question)
-                        answer, citations = validated_answer(raw_answer, tools.evidence, kb_id, gap)
-                        if navigated and answer == gap:
-                            answer = "已请求打开查看器中的对应位置。" if chinese_question(question) else "Viewer navigation requested."
+                        answer, citations = validated_answer(raw_answer, tools.evidence, kb_id)
     except RetrievalError as exc:
         error = error_event("invalid_run", 422, request_id, str(exc))
     except asyncio.CancelledError:

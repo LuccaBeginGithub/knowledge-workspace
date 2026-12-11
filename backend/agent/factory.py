@@ -33,7 +33,6 @@ def create_agent(settings, client, question, tools, *, workspace=False, lab_prom
         llm=create_llm(settings, client, streaming=True),
         tools=tools,
         streaming=True,
-        initial_tool_choice="required",
         allow_parallel_tool_calls=False,
         timeout=config["max_run_seconds"],
         system_prompt=prompt,

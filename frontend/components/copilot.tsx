@@ -26,7 +26,7 @@ const views: Target["tab"][] = ["Original", "Markdown", "Chunks", "Versions"];
 
 function readCitations(value: unknown): Citation[] {
   if (!Array.isArray(value)) return [];
-  return value.filter((entry): entry is Citation => entry && typeof entry.citation_id === "string" && /^C\d+$/.test(entry.citation_id));
+  return value.filter((entry): entry is Citation => entry && typeof entry.citation_id === "string" && /^[CE]\d+$/.test(entry.citation_id));
 }
 
 function verified(citation: Citation | undefined): citation is Citation & {link: string} {
@@ -37,9 +37,9 @@ function verified(citation: Citation | undefined): citation is Citation & {link:
 function Answer({ content, citations, onCitation }: {
   content: string; citations?: Citation[]; onCitation: Props["onCitation"];
 }) {
-  return <div className="assistant-message"><p>{content.split(/(\[C\d+\])/).map((part, index) => {
-    if (!/^\[C\d+\]$/.test(part) || !citations) return <Fragment key={index}>{part}</Fragment>;
-    const citation = citations.find(item => `[${item.citation_id}]` === part);
+  return <div className="assistant-message"><p>{content.split(/(\[[CE]\d+\]|【[CE]\d+】)/).map((part, index) => {
+    if (index % 2 === 0 || !citations) return <Fragment key={index}>{part}</Fragment>;
+    const citation = citations.find(item => item.citation_id === part.slice(1, -1));
     if (!verified(citation)) return <span key={index} className="citation-unsupported" title="Unsupported citation">
       {part}<span className="citation-warning"> Unsupported citation</span>
     </span>;

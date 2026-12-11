@@ -187,16 +187,21 @@ class AgentTests(unittest.TestCase):
             events = self.run_agent(payload=RUN_INPUT | {"forwardedProps": {"retrievalScope": invalid}})
             self.assertEqual(events[-1]["code"], "invalid_run")
 
-    def test_version_clarification_passes_without_authorizing_uncited_claims(self):
+    def test_version_clarification_and_uncited_answer(self):
         for question, prompt in (("Which old version?", "Which file version"),
                                  ("上个版本是什么？", "你指的是哪个文件版本")):
             payload = RUN_INPUT | {"messages": [{"id": "question", "role": "user", "content": question}]}
             events = self.run_agent("clarify", payload=payload)
             self.assertIn(prompt, next(event["delta"] for event in events if event["type"] == "TEXT_MESSAGE_CONTENT"))
-            self.assertEqual(events[-3]["snapshot"]["citations"], [])
+            self.assertEqual(next(e["snapshot"]["citations"] for e in events if e["type"] == "STATE_SNAPSHOT"), [])
         events = self.run_agent("uncited")
-        self.assertIn("enough verified evidence", next(event["delta"] for event in events
-                                                        if event["type"] == "TEXT_MESSAGE_CONTENT"))
+        self.assertEqual(next(event["delta"] for event in events if event["type"] == "TEXT_MESSAGE_CONTENT"),
+                         '{"clarification": "document_version", "answer": "An uncited fact."}')
+        self.assertEqual(next(e["snapshot"]["citations"] for e in events if e["type"] == "STATE_SNAPSHOT"), [])
+        with connect(self.db) as db:
+            metric = db.execute("SELECT missing_citations FROM messages WHERE role='assistant' "
+                                "ORDER BY rowid DESC LIMIT 1").fetchone()
+        self.assertEqual(metric, (1,))
 
     def test_plain_answer_gets_a_backend_verified_citation(self):
         events = self.run_agent("plain")
@@ -204,7 +209,10 @@ class AgentTests(unittest.TestCase):
         citation = next(event["snapshot"]["citations"][0] for event in events if event["type"] == "STATE_SNAPSHOT")
         self.assertEqual(citation["status"], "verified")
         self.assertEqual(next(event["delta"] for event in events if event["type"] == "TEXT_MESSAGE_CONTENT"),
-                         "The value is 42. [C1]")
+                         "The value is 42. [E1]")
+        self.assertEqual(citation["citation_id"], "E1")
+        with connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT missing_citations FROM messages WHERE role='assistant'").fetchone(), (0,))
 
     def test_unconfigured_chat_returns_safe_terminal_event(self):
         for settings in (replace(self.settings, chat_key=""), replace(self.settings, model_name="")):

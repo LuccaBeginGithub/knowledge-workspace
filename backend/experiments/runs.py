@@ -7,7 +7,7 @@ from uuid import uuid4
 from llama_index.core.agent.workflow import AgentOutput, AgentStream
 from llama_index.core.llms import ChatMessage
 
-from backend.agent.citations import is_version_clarification, validated_answer
+from backend.agent.citations import is_version_clarification, missing_citations, validated_answer
 from backend.agent.factory import create_agent, create_llm
 from backend.agent.prompts import chinese_question, evidence_gap, version_clarification
 from backend.agent.stream import provider_error, record_usage
@@ -28,14 +28,14 @@ def save_result(database, kb_id, query, result):
     with connect(database) as db:
         db.execute(
             "INSERT INTO experiment_runs(run_id,comparison_id,kb_id,query,index_config_id,mode,document_version_ids,"
-            "parameters,results,answer,tool_calls,citations,latency,retrieval_latency_ms,context_tokens,token_usage,notes,error) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "parameters,results,answer,tool_calls,citations,latency,retrieval_latency_ms,context_tokens,token_usage,notes,error,"
+            "missing_citations) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (result["run_id"], result["comparison_id"], kb_id, query, result["index_config_id"], result["mode"],
              json.dumps(result["document_version_ids"]), json.dumps(result["parameters"]),
              json.dumps(result["results"], ensure_ascii=False), result["answer"],
              json.dumps(result["tool_calls"], ensure_ascii=False), json.dumps(result["citations"], ensure_ascii=False),
              result["latency"], result["retrieval_latency_ms"], result["context_tokens"],
-             json.dumps(result["token_usage"]), result["notes"], result["error"]),
+             json.dumps(result["token_usage"]), result["notes"], result["error"], result["missing_citations"]),
         )
 
 
@@ -120,6 +120,8 @@ async def run_trial(state, kb_id, query, comparison_id, trial, scope, position):
             error, run_id, (state.settings.chat_key, state.settings.langfuse_secret_key),
         ).message
     finally:
+        result["missing_citations"] = (missing_citations(result["answer"])
+                                       if result["answer"] and not result["error"] else None)
         result["latency"] = round((perf_counter() - started) * 1000, 3)
         if model.model_returned:
             result["parameters"]["model_returned"] = model.model_returned
@@ -175,7 +177,7 @@ async def fixed_answer(state, scope, query, trial, result, model, usage):
         return
     raw = await generate(state, query, trial.prompt, context, model, usage)
     evidence = {f"E{number}": passage for number, passage in enumerate(selected, 1)}
-    result["answer"], result["citations"] = validated_answer(raw, evidence, scope.kb_id, evidence_gap(query))
+    result["answer"], result["citations"] = validated_answer(raw, evidence, scope.kb_id)
 
 
 async def agentic_answer(state, scope, query, trial, result, model, usage):
@@ -213,4 +215,4 @@ async def agentic_answer(state, scope, query, trial, result, model, usage):
     if is_version_clarification(raw):
         result["answer"] = version_clarification(query)
     else:
-        result["answer"], result["citations"] = validated_answer(raw, tools.evidence, scope.kb_id, evidence_gap(query))
+        result["answer"], result["citations"] = validated_answer(raw, tools.evidence, scope.kb_id)

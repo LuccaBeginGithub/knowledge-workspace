@@ -275,10 +275,20 @@ class MarkdownCitationTests(unittest.TestCase):
                          valid.replace('"E1",', '"E1","page_start":7,'),
                          valid.replace('"E1",', '"E1","version_id":"other",')):
             answer, citations = validated_answer(modified, evidence, "default", "Gap")
-            self.assertEqual(answer, "Gap")
+            self.assertEqual(answer, "Claim [C1]")
             self.assertEqual(citations[0]["status"], "unsupported")
             self.assertIsNone(citations[0]["link"])
-        self.assertEqual(validated_answer(valid, {}, "default", "Gap")[0], "Gap")
+        self.assertEqual(validated_answer(valid, {}, "default", "Gap")[0], "Claim [C1]")
+        raw = "  Value [E1], unknown 【E99】, repeated [E1], and [C3].\n"
+        answer, citations = validated_answer(raw, evidence, "default")
+        self.assertEqual(answer, raw)
+        self.assertEqual([(item["citation_id"], item["status"]) for item in citations],
+                         [("E1", "verified"), ("E99", "unsupported"), ("C3", "unsupported")])
+        self.assertTrue(all(item["link"] is None for item in citations[1:]))
+        forged = valid.replace("[C1]", "[E1]").replace("Quoted text.", "Forged")
+        self.assertTrue(all(item["link"] is None for item in validated_answer(forged, evidence, "default")[1]))
+        prose = f"Example JSON: {valid}\nEnd."
+        self.assertEqual(validated_answer(prose, {}, "default")[0], prose)
 
     def test_question_language_is_selected_from_cjk(self):
         self.assertTrue(chinese_question("Firmware 固件?"))

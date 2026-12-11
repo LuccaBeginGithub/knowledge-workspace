@@ -26,6 +26,12 @@ def initialize(data_dir: Path) -> Path:
     migrate_ingestion(path)
     migrate_experiments(path)
     migrate_agent_traces(path)
+    with connect(path) as database:
+        database.execute("BEGIN IMMEDIATE")
+        for table in ("messages", "experiment_runs"):
+            if "missing_citations" not in {row[1] for row in database.execute(f"PRAGMA table_info({table})")}:
+                database.execute(f"ALTER TABLE {table} ADD COLUMN missing_citations INTEGER "
+                                 "CHECK (missing_citations IN (0,1))")
     return path
 
 

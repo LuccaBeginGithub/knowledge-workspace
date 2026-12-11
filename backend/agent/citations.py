@@ -2,6 +2,13 @@ import json
 import re
 from urllib.parse import quote, urlencode
 
+LABEL = re.compile(r"\[([EC]\d+)\]|【([EC]\d+)】")
+
+
+def missing_citations(answer):
+    """1 when the delivered answer has no citation marker, 0 otherwise."""
+    return int(LABEL.search(answer) is None)
+
 
 def is_version_clarification(raw):
     try:
@@ -11,36 +18,33 @@ def is_version_clarification(raw):
 
 
 def answer_object(raw):
-    source = raw.strip()
-    decoder = json.JSONDecoder()
-    for match in re.finditer(r'\{\s*"(?:answer|citations)"\s*:', source):
-        try:
-            output, _ = decoder.raw_decode(source, match.start())
-        except ValueError:
-            continue
-        if isinstance(output.get("answer"), str) and isinstance(output.get("citations"), list):
-            return output
+    try:
+        output = json.loads(raw)
+    except ValueError:
+        return None
+    if isinstance(output, dict) and isinstance(output.get("answer"), str) and isinstance(output.get("citations"), list):
+        return output
     return None
 
 
-def validated_answer(raw, evidence, kb_id, gap):
+def validated_answer(raw, evidence, kb_id, gap=None):
+    """Keep the answer text. Older callers may still pass their fallback text."""
     output = answer_object(raw)
-    if output is None:
-        items = []
-        ids = {}
-
-        def cite(match):
-            key = match[1]
-            if key not in ids:
-                ids[key] = len(items) + 1
-                items.append({"evidence_id": key, "quoted_text": evidence.get(key, {}).get("content")})
-            return f"[C{ids[key]}]"
-
-        output = {"answer": re.sub(r"(?:\[|【)(E\d+)(?:\]|】)", cite, raw), "citations": items}
+    answer = output["answer"] if output is not None else raw
+    declarations = output["citations"] if output else []
+    items = {f"C{n}": item for n, item in enumerate(declarations, 1)}
+    by_evidence = {item["evidence_id"]: item for item in declarations
+                   if isinstance(item, dict) and isinstance(item.get("evidence_id"), str)}
+    for match in LABEL.finditer(answer):
+        key = match[1] or match[2]
+        if key not in items:
+            if output is None and key.startswith("E"):
+                items[key] = {"evidence_id": key, "quoted_text": evidence.get(key, {}).get("content")}
+            else:
+                items[key] = by_evidence.get(key) if key.startswith("E") else None
 
     citations = []
-    for number, item in enumerate(output["citations"], 1):
-        identifier = f"C{number}"
+    for identifier, item in items.items():
         citation = {"citation_id": identifier, "status": "unsupported", "link": None}
         citations.append(citation)
         if not isinstance(item, dict) or not isinstance(item.get("evidence_id"), str):
@@ -59,12 +63,4 @@ def validated_answer(raw, evidence, kb_id, gap):
         document = quote(fields["document_id"], safe="")
         citation.update(fields | {"status": "verified", "quoted_text": quoted,
                                   "link": f"/api/source/{document}?{query}"})
-    answer = output["answer"].strip()
-    verified = {item["citation_id"] for item in citations if item["status"] == "verified"}
-    # The answer and its markers are plain text. Links exist only in verified records.
-    labels = set(re.findall(r"\[(C\d+)\]", answer))
-    for label in sorted(labels - {item["citation_id"] for item in citations}):
-        citations.append({"citation_id": label, "status": "unsupported", "link": None})
-    if not verified.intersection(labels):
-        return gap, citations
     return answer, citations

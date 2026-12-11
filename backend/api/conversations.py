@@ -30,7 +30,7 @@ def conversation_messages(request: Request, thread_id: str, kb_id: KB = "default
                           (thread_id, kb_id)).fetchone()
         if chat is None:
             raise HTTPException(404, "Conversation not found.")
-        rows = db.execute("SELECT message_id,role,content,citations,tool_calls,error,"
+        rows = db.execute("SELECT message_id,role,content,citations,tool_calls,error,missing_citations,"
                           "agent_trace IS NOT NULL AS has_agent_trace FROM messages "
                           "WHERE conversation_id=? ORDER BY rowid", (chat["conversation_id"],))
         messages = [dict(row) for row in rows]

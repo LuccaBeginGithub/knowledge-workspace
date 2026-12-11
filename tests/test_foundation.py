@@ -22,8 +22,8 @@ TABLE_FIELDS = {
     "index_versions": "index_config_id version_id status chunk_count",
     "ingestion_jobs": "job_id kb_id document_id version_id state progress error attempts created_at updated_at operation request_json result_json",
     "conversations": "conversation_id kb_id thread_id title created_at",
-    "messages": "message_id conversation_id role content tool_calls citations model_requested model_returned latency_ms token_usage error created_at agent_trace",
-    "experiment_runs": "run_id kb_id query index_config_id mode parameters results answer tool_calls citations latency token_usage notes created_at comparison_id document_version_ids retrieval_latency_ms context_tokens error",
+    "messages": "message_id conversation_id role content tool_calls citations model_requested model_returned latency_ms token_usage error created_at agent_trace missing_citations",
+    "experiment_runs": "run_id kb_id query index_config_id mode parameters results answer tool_calls citations latency token_usage notes created_at comparison_id document_version_ids retrieval_latency_ms context_tokens error missing_citations",
 }
 
 
