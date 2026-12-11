@@ -8,6 +8,11 @@ from backend.agent.stream import run_events
 router = APIRouter()
 
 
+@router.get("/agent/models")
+def workspace_models(request: Request):
+    return request.app.state.settings.workspace_models
+
+
 @router.post("/agent/run")
 async def run_agent(payload: RunAgentInput, request: Request):
     state = request.app.state

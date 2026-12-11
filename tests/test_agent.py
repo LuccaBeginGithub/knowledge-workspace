@@ -74,6 +74,29 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(record["model_returned"], "fixture-returned-model")
         self.assertEqual(json.loads(record["token_usage"])["total_tokens"], 32)
 
+    def test_workspace_model_choice_is_per_run(self):
+        alternate = "z-ai/glm-5.3-flash"
+        sent = []
+
+        def provider(request):
+            sent.append(json.loads(request.content)["model"])
+            return mock_chat(request)
+
+        app = create_app(self.settings, chat_transport=httpx.MockTransport(provider))
+        with patch("backend.agent.tools.tokenizer", return_value=list), TestClient(app) as client:
+            models = client.get("/agent/models").json()
+            self.assertEqual(models[0], self.settings.model_name)
+            self.assertIn(alternate, models)
+            for index, props in enumerate(({"model": alternate}, {}, {"model": "not-configured"})):
+                result = client.post("/agent/run", json=RUN_INPUT | {"runId": f"run-{index}", "forwardedProps": props})
+                events = [json.loads(line[6:]) for line in result.text.splitlines() if line.startswith("data: ")]
+                self.assertEqual(events[-1]["type"], "RUN_ERROR" if index == 2 else "RUN_FINISHED")
+            self.assertEqual(events[-1]["code"], "invalid_run")
+            history = client.get("/conversations/fixture-thread").json()
+        self.assertEqual(sent, [alternate, alternate, self.settings.model_name, self.settings.model_name])
+        self.assertEqual([m["model_requested"] for m in history if m["role"] == "assistant"],
+                         [alternate, self.settings.model_name])
+
     def assert_failure(self, mode, code, status, *, settings=None):
         with self.assertLogs(level="INFO") as logs:
             events = self.run_agent(mode, settings=settings)

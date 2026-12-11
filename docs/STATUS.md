@@ -882,3 +882,18 @@ All five tools were inspected at the provider-message boundary. The live runs se
 - Preserve all measured failures and report known costs with coverage. OpenRouter returned generation charges for 71 of 72 provider calls across the three arms. The missing receipt belongs to original Q1. The merged table records its cost as unknown.
 - Leave owner grades pending and record post-run source checks separately. Single trials do not establish a general accuracy ranking. No answer key was created and no prompt was changed in response to these measurements.
 - Keep the experimental implementation and reproducible evaluation scripts in Git. Preserve full trial traces and derived reports in this worktree’s ignored `results/` folder.
+
+## Document-centric workspace model selection, 2026-12-11
+
+The local preview is available at [the Document-centric workspace](http://127.0.0.1:3015/workspace). The API runs on port 8015. The three existing source versions were indexed and validated in a persistent Qdrant v1.20.3 service on port 16333. Matrice 5T has 6 overview and 46 specification chunks. Matrice 400 has 34 specification chunks.
+
+| Check | Result |
+| --- | --- |
+| `uv run --locked python -m unittest discover -s tests` | 65 passed. The workspace test checks the outgoing model on every LLM call, the next turn's default, history and rejection of an unknown model. |
+| `pnpm --dir frontend lint`, `pnpm --dir frontend exec tsc --noEmit`, `pnpm --dir frontend build` | Passed. |
+| Playwright on port 3015 | DeepSeek answered an inventory question in run `13b9f6d1-e95a-4494-9e24-0ffeacbce6b0`. In the same conversation GLM answered a Matrice 400 question with linked evidence in run `059acec4-4913-402c-9a98-271a2cd21c66`. The requested and provider-returned model matched for all three LLM calls. After reloading, both turn labels and the GLM selection were present. |
+
+**Decisions made**
+
+- Offer the two models already exercised on these documents. The configured default is the first choice, and each run takes an independent selection. Store the preference in the browser and the requested model in the existing message record.
+- The existing Docker listener on 6333 timed out. The preview uses the project-pinned Qdrant release with isolated on-disk storage under `data-4d/qdrant-service`. The [README](../README.md) includes restart commands.

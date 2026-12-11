@@ -17,11 +17,11 @@ type Props = {
 type Conversation = { thread_id: string; title: string | null };
 type Saved = {
   message_id: string; role: "user" | "assistant"; content: string | null; error: string | null;
-  citations: Citation[]; tool_calls: Activity[]; has_agent_trace: 0 | 1;
+  citations: Citation[]; tool_calls: Activity[]; has_agent_trace: 0 | 1; model_requested: string | null;
 };
-type Availability = "loading" | "ready" | "disabled" | "error";
 
 const savedThreadKey = "workspace-conversation";
+const savedModelKey = "document-centric-model";
 const views: Target["tab"][] = ["Original", "Markdown", "Chunks", "Versions"];
 
 function readCitations(value: unknown): Citation[] {
@@ -68,7 +68,8 @@ function restoredTurns(history: Saved[]) {
       }
       lastFailed = false;
     } else if (item.role === "assistant") {
-      const reference = { messageId: item.message_id, hasTrace: Boolean(item.has_agent_trace), summaries: item.tool_calls };
+      const reference = { messageId: item.message_id, hasTrace: Boolean(item.has_agent_trace),
+        summaries: item.tool_calls, model: item.model_requested };
       lastFailed = Boolean(item.error);
       if (lastFailed && question) {
         (failures[question.id] ??= []).push(reference);
@@ -87,8 +88,9 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
   const { agent, isReady } = useAgent({ agentId: `workspace-${thread}`, runtimeAgentId: agentId, threadId: thread });
   const { copilotkit } = useCopilotKit();
   const list = useResource<Conversation[]>(apiUrl("conversations"));
-  const [availability, setAvailability] = useState<Availability>("loading");
-  const [attempt, setAttempt] = useState(0);
+  const models = useResource<string[]>(apiUrl("agent/models"));
+  const [preference, setPreference] = useState(() => localStorage.getItem(savedModelKey) ?? "");
+  const model = models.data?.includes(preference) ? preference : models.data?.[0];
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
   const [load, setLoad] = useState<{ id: string; pending?: boolean; error?: string }>({ id: thread, pending: restore });
@@ -103,18 +105,6 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
   const activeRun = useRef("");
 
   useEffect(() => {
-    const controller = new AbortController();
-    fetch("/api/health", { signal: controller.signal }).then(async response => {
-      if (!response.ok) throw new Error();
-      const health = await response.json();
-      setAvailability(health.chat_configured ? "ready" : "disabled");
-    }).catch(() => {
-      if (!controller.signal.aborted) setAvailability("error");
-    });
-    return () => controller.abort();
-  }, [attempt]);
-
-  useEffect(() => {
     if (!isReady) return;
     const { unsubscribe } = agent.subscribe({
       onMessagesChanged: ({ messages }) => setMessages([...messages]),
@@ -125,8 +115,8 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
       })),
       onCustomEvent: ({ event }) => {
         if (event.name === "workspace.trace" && typeof event.value?.messageId === "string") {
-          const { messageId, questionId, error } = event.value;
-          const reference = { messageId, hasTrace: true };
+          const { messageId, questionId, error, model } = event.value;
+          const reference = { messageId, hasTrace: true, model };
           if (typeof questionId === "string" && typeof error === "string") {
             setFailures(current => ({ ...current, [questionId]: [...(current[questionId] ?? []), reference] }));
           } else {
@@ -192,7 +182,7 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [messages, error]);
 
-  const ready = availability === "ready" && isReady && !load.pending;
+  const ready = Boolean(model) && isReady && !load.pending;
 
   async function run(question: { id: string; content: string }, retry = false) {
     if (!ready || running || !question.content.trim()) return;
@@ -209,7 +199,7 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
     setMessages(next);
     try {
       const hasDocument = Boolean(target?.version_id);
-      await copilotkit.runAgent({ agent, forwardedProps: { workspaceState: {
+      await copilotkit.runAgent({ agent, forwardedProps: { model, workspaceState: {
         knowledge_base_id: kbId, thread_id: thread,
         active_document_id: hasDocument ? target?.document_id : null,
         active_version_id: target?.version_id ?? null,
@@ -244,13 +234,10 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
     <div ref={log} className="chat-content" role="log" aria-label="Copilot conversation">
       {load.pending && <p role="status">Loading conversation…</p>}
       {load.error && <ReadError message={load.error} retry={() => void openThread(load.id)} />}
-      {availability === "ready" && list.error && <ReadError message={list.error} retry={list.reload} />}
-      {(availability === "loading" || (availability === "ready" && !isReady)) && <p role="status">Connecting to Copilot…</p>}
-      {availability === "disabled" && <p>Chat is disabled. Set a model and key in the backend’s .env file.</p>}
-      {availability === "error" && <ReadError message="Workspace backend unavailable." retry={() => {
-        setAvailability("loading");
-        setAttempt(count => count + 1);
-      }} />}
+      {model && list.error && <ReadError message={list.error} retry={list.reload} />}
+      {(models.loading || (model && !isReady)) && <p role="status">Connecting to Copilot…</p>}
+      {models.data?.length === 0 && <p>Chat is disabled. Set a model and key in the backend’s .env file.</p>}
+      {models.error && <ReadError message={models.error} retry={models.reload} />}
       {ready && messages.length === 0 && <p className="muted">Ask a question about your documents.</p>}
       {messages.map(message => {
         if (message.role !== "user" && message.role !== "assistant") return null;
@@ -283,7 +270,18 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
       <label htmlFor="chat-input" className="sr-only">Message Copilot</label>
       <textarea id="chat-input" value={input} onChange={event => setInput(event.target.value)}
         rows={2} placeholder="Message Copilot" disabled={!ready || running} />
-      <Button type="submit" disabled={!ready || running || !input.trim()}>Send</Button>
+      <div className="composer-actions">
+        <label className="field">Model
+          <select value={model ?? ""} disabled={!model || running} onChange={event => {
+            setPreference(event.target.value);
+            localStorage.setItem(savedModelKey, event.target.value);
+          }}>
+            {!model && <option value="">—</option>}
+            {models.data?.map(id => <option key={id} value={id}>{id}</option>)}
+          </select>
+        </label>
+        <Button type="submit" disabled={!ready || running || !input.trim()}>Send</Button>
+      </div>
     </form>
   </>;
 }

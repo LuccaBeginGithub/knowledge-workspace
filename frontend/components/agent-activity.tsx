@@ -7,6 +7,7 @@ import { ReadError } from "./workspace-controls";
 export type ActivityReference = {
   messageId: string;
   hasTrace: boolean;
+  model?: string | null;
   summaries?: Activity[];
 };
 
@@ -106,7 +107,7 @@ export function AgentActivity({ reference, thread }: { reference: ActivityRefere
   return <details className="agent-activity" onToggle={event => {
     if (event.currentTarget.open) setRequested(true);
   }}>
-    <summary>Agent activity{trace && ` · ${trace.calls.length} LLM ${trace.calls.length === 1 ? "call" : "calls"}`}</summary>
+    <summary>Agent activity{reference.model && ` · ${reference.model}`}{trace && ` · ${trace.calls.length} LLM ${trace.calls.length === 1 ? "call" : "calls"}`}</summary>
     {resource.loading && <p role="status">Loading agent trace…</p>}
     {resource.error && <ReadError message={resource.error} retry={resource.reload} />}
     {!reference.hasTrace && <>

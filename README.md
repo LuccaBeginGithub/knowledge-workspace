@@ -1,5 +1,29 @@
 # Knowledge Workspace
 
+## Try the Document-centric workspace
+
+Open [the local Document-centric workspace](http://127.0.0.1:3015/workspace).
+Use **Model** beside **Send** to choose DeepSeek or GLM for the next message.
+You can switch during a conversation. The browser remembers your choice.
+Each reply's **Agent activity** shows the model selected for that turn.
+The OpenRouter default comes from `MODEL_NAME`; additional choices come
+from `agent.workspace_models` in `config.yaml`.
+
+This checkout uses its own SQLite database, source files and 86 indexed
+chunks in `data-4d/`. To restart the provisioned local preview, run each
+command in a separate terminal from this worktree. The backend terminal
+needs working OpenRouter connectivity and should bypass the proxy for loopback.
+
+```sh
+(cd data-4d/qdrant-service && QDRANT__SERVICE__HOST=127.0.0.1 QDRANT__SERVICE__HTTP_PORT=16333 QDRANT__SERVICE__GRPC_PORT=16334 QDRANT__TELEMETRY_DISABLED=true ./qdrant)
+
+EVAL_ARM=document EVAL_DATA_DIR=data-4d EVAL_DB=data-4d/app.db EVAL_COLLECTION=test_4d_document EVAL_PORT=8015 EVAL_SETTINGS_ROOT=../knowledge-workspace EVAL_QDRANT_URL=http://127.0.0.1:16333 uv run --locked python eval/server.py
+
+WORKSPACE_BACKEND_URL=http://127.0.0.1:8015 pnpm --dir frontend start -p 3015
+```
+
+## Development setup
+
 Use Python 3.12.16, uv 0.13.8, Node.js 22.14.0 and pnpm 10.6.4.
 
 ```sh

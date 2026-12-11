@@ -28,6 +28,7 @@ if __name__ == "__main__":
         raise ValueError("The evaluation server needs a separate linked worktree.")
     credentials = load_settings(owner)
     settings = replace(credentials, data_dir=root, parameters=load_settings(checkout).parameters,
+                       qdrant_url=os.environ.get("EVAL_QDRANT_URL", credentials.qdrant_url),
                        langfuse_public_key="", langfuse_secret_key="")
     app = create_app(settings, ingestion_namespace=namespace)
     if arm == "document":

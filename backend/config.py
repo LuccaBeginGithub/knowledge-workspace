@@ -22,6 +22,12 @@ class Settings:
     def chat_configured(self) -> bool:
         return bool(self.chat_key and self.model_name)
 
+    @property
+    def workspace_models(self) -> list[str]:
+        if not self.chat_configured:
+            return []
+        return list(dict.fromkeys([self.model_name, *self.parameters["agent"].get("workspace_models", [])]))
+
 
 def load_settings(root: Path = ROOT) -> Settings:
     with (root / "config.yaml").open(encoding="utf-8") as handle:

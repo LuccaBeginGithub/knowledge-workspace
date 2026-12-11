@@ -88,6 +88,8 @@
 
 .composer textarea { width: 100%; padding: .65rem; border: 1px solid #ccd8cb; border-radius: .4rem; resize: vertical; font-size: .88rem; }
 .composer textarea:disabled { background: #f2f4ef; }
+.composer-actions { display: flex; align-items: flex-end; gap: .6rem; width: 100%; }
+.composer-actions .field { flex: 1; min-width: 0; }
 .stub { max-width: 60rem; padding: 2.5rem clamp(1rem, 4vw, 3.5rem); }
 .stub h1 { font-family: Georgia, serif; font-size: 2rem; margin-bottom: .6rem; }
 

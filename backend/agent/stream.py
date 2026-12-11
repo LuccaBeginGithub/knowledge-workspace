@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import re
+from dataclasses import replace
 from time import perf_counter
 from uuid import uuid4
 
@@ -123,6 +124,10 @@ async def run_events(payload, settings, client, tracing, database, indexes):
         if not question.strip():
             raise RetrievalError("A run needs a user question.")
         kb_id, document_ids = run_scope(payload)
+        model = (payload.forwarded_props or {}).get("model", settings.model_name)
+        if model not in settings.workspace_models:
+            raise RetrievalError("Select an available workspace model.")
+        settings = replace(settings, model_name=model)
         scope = snapshot(database, kb_id, document_ids=document_ids)
         viewer = await asyncio.to_thread(workspace_state, payload, scope, settings.data_dir)
         record = RunRecord.start(database, kb_id, payload.thread_id, settings.model_name)
@@ -198,7 +203,7 @@ async def run_events(payload, settings, client, tracing, database, indexes):
     if error:
         if record is not None:
             yield CustomEvent(name="workspace.trace", value={
-                "messageId": message_id, "questionId": payload.messages[-1].id, "error": trace["error"],
+                "messageId": message_id, "questionId": payload.messages[-1].id, "error": trace["error"], "model": model,
             })
         yield error
         return
@@ -207,5 +212,5 @@ async def run_events(payload, settings, client, tracing, database, indexes):
         yield TextMessageContentEvent(message_id=message_id, delta=answer[start:start + 96])
     yield TextMessageEndEvent(message_id=message_id)
     yield StateSnapshotEvent(snapshot={"citation_message_id": message_id, "citations": citations})
-    yield CustomEvent(name="workspace.trace", value={"messageId": message_id})
+    yield CustomEvent(name="workspace.trace", value={"messageId": message_id, "model": model})
     yield RunFinishedEvent(**run)
