@@ -206,12 +206,15 @@ class Indexes:
                 models.DeleteAliasOperation(delete_alias=models.DeleteAlias(alias_name=alias)),
             ])
 
-    def chunks(self, config, kb_id, document_id, version_id):
+    def chunks(self, config, kb_id, document_id, version_id, *, node_id=None):
+        filters = point_filter(kb_id, document_id, version_id)
+        if node_id:
+            filters.must.append(models.HasIdCondition(has_id=[node_id]))
         points = []
         cursor = None
         while True:
             group, cursor = self.client.scroll(
-                config["collection_name"], scroll_filter=point_filter(kb_id, document_id, version_id),
+                config["collection_name"], scroll_filter=filters,
                 offset=cursor, limit=128, with_payload=True,
             )
             points.extend(group)

@@ -917,3 +917,22 @@ The saved history returned the original messages, with 2, 0, 3 and 3 citations r
 
 - The existing agent decides between recall and retrieval in its normal call. An answer without citation markers or declarations passes through verbatim with an empty citation list. The existing missing-citation metric still records marker absence, including intentional recall. An unknown marker remains unsupported and unlinked.
 - An intermediate live run (`a00007a61051457696f721b314c77a51`) recovered from a search error by reading a section, but omitted citations. The OS temporary directory had lost the BM25 model files. Restored the same model revision in the persistent FastEmbed model directory, explicitly instructed the agent to include the label for every retrieved fact, and repeated the four-turn check above. Tool counts are observed outcomes, not fixed routing rules.
+
+## Document-centric workspace interface and citation storage, 2026-12-12
+
+State: done on the current project's `master` branch. Before this change, `master` and `experiment/document-centric-rag` both pointed to `3500393`. The first interface commit was fast-forwarded into `master`. Final implementation and verification used the main checkout.
+
+The workspace has a persistent English / 简体中文 selector, separate conversation-switching and creation controls, and IME-aware message submission. Current Sources shows the original import URL or first uploaded filename and the recorded document creation date. Upload Sources and Upload Progress follow the collapsible list.
+
+**Decisions made**
+
+- Read the normal citation passage from the version's canonical Markdown using character offsets. Page annotations are removed with the same rules used for the indexed body. Compare the complete contextualized text before validating quotes. Repeated or reconstructed table fragments can lack a unique contiguous span. Only those unanchored chunks need the original body fallback. Existing indexes remain readable and newly built indexes omit the redundant field on anchored points.
+- The citation card fetches the exact node through the Chunk Viewer API, scoped to the knowledge base, document and cited version. New citations record readable labels and source offsets. Saved conversations can resolve older labels and use the saved quotation when the cited node is no longer available.
+
+| Check | Result |
+| --- | --- |
+| `uv run --locked python -m unittest discover -s tests` | Exit 0, 68 tests. Coverage includes missing or stale duplicate bodies, mismatched source spans, generated page markers, unsupported prefix quotes, unanchored table evidence and cross-version node lookup. |
+| `pnpm --dir frontend lint`, `pnpm --dir frontend exec tsc --noEmit`, `pnpm --dir frontend build` | All exited 0. |
+| Read-only audit of the existing Document-centric Qdrant index | For all 86 nodes across three versions, slicing canonical Markdown by the stored offsets reproduced the previous raw body exactly. |
+| Playwright, existing corpus | Restored a Matrice 400 conversation. The citation card displayed the readable version and exactly matched the stored contextualized chunk. Navigation, trace inspection and language persistence passed. |
+| Playwright, main checkout with temporary SQLite, in-memory Qdrant and fixture provider | File and URL uploads reached Ready and appeared without reloading. Verified filename, clickable URL, recorded date, section order and collapse, version navigation, new chat, session restore and exact citation display. Shift + Enter inserted a newline, composition events submitted zero times and Enter submitted one turn. |

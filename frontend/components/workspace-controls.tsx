@@ -18,3 +18,13 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
     <h2>{title}</h2>{children}
   </dialog>;
 }
+
+export function ChunkMetadata({ chunk }: { chunk: Record<string, unknown> }) {
+  const { t } = useLanguage();
+  const fields = ["start_offset", "end_offset", "page_start", "page_end", "lang", "token_count"];
+  return <details><summary>{t("Chunk metadata")}</summary>
+    <dl className="chunk-metadata">{fields.filter(key => chunk[key] != null).map(key =>
+      <div key={key}><dt>{t(key)}</dt><dd>{String(chunk[key])}</dd></div>
+    )}</dl>
+  </details>;
+}

@@ -1,6 +1,6 @@
 from pathlib import Path
 from typing import Annotated
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -224,14 +224,16 @@ def parsed(request: Request, document_id: str, version_id: str | None = None, kb
 
 
 @router.get("/documents/{document_id}/chunks")
-def chunks(request: Request, document_id: str, version_id: str | None = None, kb_id: KB = "default"):
+def chunks(request: Request, document_id: str, version_id: str | None = None, kb_id: KB = "default",
+           node_id: UUID | None = None):
     with connect(request.app.state.database, rows=True) as connection:
         version = visible_version(connection, kb_id, document_id, version_id)
         config = active_index(connection, kb_id)
     if config is None:
         return []
     try:
-        return request.app.state.ingestion.indexes.chunks(config, kb_id, document_id, version["version_id"])
+        return request.app.state.ingestion.indexes.chunks(config, kb_id, document_id, version["version_id"],
+                                                         node_id=str(node_id) if node_id else None)
     except Exception:
         raise HTTPException(503, "The stored chunks could not be read") from None
 

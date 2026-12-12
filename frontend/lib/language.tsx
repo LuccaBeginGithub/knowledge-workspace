@@ -39,7 +39,28 @@ export function LanguageProvider({ initial, children }: { initial: Language; chi
   }
   return <LanguageContext.Provider value={{ language, setLanguage,
     t: (key, values) => translate(language, key, values), errorLabel: message => errorLabel(language, message) }}>
-    {children}
+    <div style={{ display: "contents" }} onInvalidCapture={event => {
+      const field = event.target;
+      if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement || field instanceof HTMLSelectElement)) return;
+      field.setCustomValidity("");
+      const validity = field.validity;
+      let message = "Please enter a valid value.";
+      if (validity.valueMissing) message = "Please fill out this field.";
+      else if (field instanceof HTMLInputElement) {
+        if (validity.typeMismatch && field.type === "url") message = "Please enter a URL.";
+        if (validity.patternMismatch && field.pattern.startsWith("v[")) message = "Use a version such as v1 or v2.";
+        if ((validity.rangeUnderflow || validity.rangeOverflow) && field.min && field.max) {
+          field.setCustomValidity(translate(language, "Enter a value between {min} and {max}.", { min: field.min, max: field.max }));
+          return;
+        }
+      }
+      field.setCustomValidity(translate(language, message));
+    }} onInputCapture={event => {
+      const field = event.target;
+      if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement || field instanceof HTMLSelectElement) {
+        field.setCustomValidity("");
+      }
+    }}>{children}</div>
   </LanguageContext.Provider>;
 }
 

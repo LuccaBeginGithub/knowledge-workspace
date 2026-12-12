@@ -176,7 +176,11 @@ async def fixed_answer(state, scope, query, trial, result, model, usage):
         result["token_usage"] = ZERO_USAGE.copy()
         return
     raw = await generate(state, query, trial.prompt, context, model, usage)
-    evidence = {f"E{number}": passage for number, passage in enumerate(selected, 1)}
+    tools = RunTools(scope, state.settings, state.ingestion.indexes)
+    markdown = {}
+    evidence = await asyncio.to_thread(lambda: {
+        f"E{number}": tools.chunk_evidence(passage, markdown) for number, passage in enumerate(selected, 1)
+    })
     result["answer"], result["citations"] = validated_answer(raw, evidence, scope.kb_id)
 
 
@@ -204,7 +208,12 @@ async def agentic_answer(state, scope, query, trial, result, model, usage):
         result["parameters"]["effective"] = [call["effective_parameters"] for call in tools.calls
                                              if "effective_parameters" in call]
         result["retrieval_latency_ms"] = round(sum(call.get("retrieval_latency_ms", 0) for call in tools.calls), 3)
-        result["results"] = [dict(item, content=item.get("chunk_text", item["content"])) for item in tools.evidence.values()]
+        result["results"] = []
+        for item in tools.evidence.values():
+            passage = item.copy()
+            if "chunk_text" in passage:
+                passage["content"] = passage.pop("chunk_text")
+            result["results"].append(passage)
         if result["results"]:
             encode = await asyncio.to_thread(tokenizer, scope.index["embedding_model"], scope.index["embedding_revision"])
             result["context_tokens"] = len(encode(evidence_context(result["results"])))

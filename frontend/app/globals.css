@@ -293,3 +293,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
 .conversation-toolbar button { gap: .2rem; flex-shrink: 0; }
 .topbar nav { margin-inline-start: auto; }
 .language-picker select { color: inherit; background-color: #355547; padding: .35rem .45rem; border-radius: .35rem; font-size: .82rem; }
+
+.chunk-metadata { padding: .5rem; font-size: .78rem; background: #f6f8f4; }
+.chunk-metadata div { display: flex; justify-content: space-between; gap: .7rem; }

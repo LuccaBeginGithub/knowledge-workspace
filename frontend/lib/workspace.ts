@@ -53,7 +53,6 @@ export type Citation = {
   node_id?: string | null;
   document_title?: string;
   version_label?: string;
-  chunk_text?: string;
 };
 
 export type Activity = {

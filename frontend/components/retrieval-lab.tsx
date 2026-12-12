@@ -4,7 +4,7 @@ import { useLanguage } from "../lib/language";
 
 import { useState } from "react";
 import { api, apiUrl, jobOperation, isPending, postJson, useJobs, useResource, type Job } from "../lib/workspace";
-import { modes, type Catalog, type ComparisonResult, type LabIndex, type Preview, type Recipe,
+import { displaySettings, indexLabel, modes, type Catalog, type ComparisonResult, type LabIndex, type Preview, type Recipe,
   type Run, type RunMode, type SavedComparison, type SearchResult, type SearchSettings, type Trial } from "../lib/lab";
 import { Button } from "./ui/button";
 import { Dialog, ReadError } from "./workspace-controls";
@@ -41,7 +41,7 @@ function IndexManager({ catalog, jobs, reloadJobs }: { catalog: Catalog; jobs: J
     {!catalog.indexes.length && <p className="muted">{t("No indexes yet.")}</p>}
     {catalog.indexes.map(index => <article className="lab-index-row stack" key={index.index_config_id}>
       <div className="inline-between">
-        <strong>{index.collection_name}</strong>
+        <strong>{indexLabel(index, t)}</strong>
         <span className="tag">{t(index.index_config_id === catalog.active_index_config_id ? "Active production" : index.purpose)}
           {" · "}{t(index.status)}</span>
       </div>
@@ -69,7 +69,7 @@ function IndexManager({ catalog, jobs, reloadJobs }: { catalog: Catalog; jobs: J
     {action && <Dialog title={t(action.kind === "delete" ? "Delete experiment index?" : "Rebuild production with these settings?")}
       onClose={() => setAction(undefined)}>
       {action.kind === "delete"
-        ? <p>{t("Remove")} {action.index.collection_name} {t("from Qdrant. Sources and saved runs stay available.")}</p>
+        ? <p>{t("Remove")} {indexLabel(action.index, t)} {t("from Qdrant. Sources and saved runs stay available.")}</p>
         : <p>{t("Build a new production index using this recipe and all current ready and archived files. The experiment remains available.")}</p>}
       {request.error && <ReadError message={request.error} />}
       <div className="dialog-actions"><Button type="button" variant="outline" onClick={() => setAction(undefined)}>{t("Cancel")}</Button>
@@ -105,10 +105,10 @@ function SearchPanel({ catalog }: { catalog: Catalog }) {
 
 function TrialResult({ run, catalog, number }: { run: Run; catalog: Catalog; number: number }) {
   const { t } = useLanguage();
-  const recipe = run.parameters.index_recipe as { collection_name?: string } | undefined;
+  const index = catalog.indexes.find(item => item.index_config_id === run.index_config_id);
   return <section className="lab-panel lab-result stack" aria-label={`${t("Result")} ${number}`}>
     <h3>{t(modes[run.mode])}</h3>
-    {recipe?.collection_name && <p className="muted lab-index-label">{recipe.collection_name}</p>}
+    {index && <p className="muted lab-index-label">{indexLabel(index, t)}</p>}
     {run.error && <ReadError message={run.error} />}
     <Metrics count={run.results.length} latency={run.retrieval_latency_ms} tokens={run.context_tokens} />
     <p className="muted">{t("Total")} {run.latency.toFixed(1)} {t("ms · Input")} {run.token_usage?.prompt_tokens ?? "—"} {t("· Output")} {run.token_usage?.completion_tokens ?? "—"}</p>
@@ -122,9 +122,9 @@ function TrialResult({ run, catalog, number }: { run: Run; catalog: Catalog; num
     </details>
     {run.tool_calls.length > 0 && <details><summary>{t("Tool calls")}</summary>
       {run.tool_calls.map((call, index) => <pre className="metadata" key={index}>{call.name}{"\n"}{
-        JSON.stringify(call.effective_parameters ?? call.arguments ?? {}, null, 2)}</pre>)}
+        displaySettings(call.effective_parameters ?? call.arguments ?? {}, catalog, t)}</pre>)}
     </details>}
-    <details><summary>{t("Run settings")}</summary><pre className="metadata">{JSON.stringify(run.parameters, null, 2)}</pre></details>
+    <details><summary>{t("Run settings")}</summary><pre className="metadata">{displaySettings(run.parameters, catalog, t)}</pre></details>
     <RunNotes key={run.run_id} id={run.run_id} initial={run.notes ?? ""} />
   </section>;
 }

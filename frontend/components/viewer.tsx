@@ -6,7 +6,7 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { documentUrl, useResource, type Source, type Target, type Version } from "../lib/workspace";
 import { Button } from "./ui/button";
-import { ReadError } from "./workspace-controls";
+import { ChunkMetadata, ReadError } from "./workspace-controls";
 
 type View = { kind: string; page_count: number | null; filename: string; version_id: string };
 type Section = { section_id: string; title: string; level: number; start_line: number };
@@ -89,9 +89,7 @@ function ChunksView({ target, version, revision }: { target: Target; version: st
     {current.heading_path.length > 0 && <p className="muted">{current.heading_path.join(" / ")}</p>}
     {current.page_start && <p className="muted">{t("Page")} {current.page_start}{current.page_end !== current.page_start ? `–${current.page_end}` : ""}</p>}
     <pre className="chunk-text">{current.text}</pre>
-    <details><summary>{t("Chunk metadata")}</summary>
-      <pre className="metadata">{JSON.stringify(Object.fromEntries(Object.entries(current).filter(([name]) => ["start_offset", "end_offset", "page_start", "page_end", "lang"].includes(name)).map(([name, value]) => [t(name), value])), null, 2)}</pre>
-    </details>
+    <ChunkMetadata chunk={current} />
   </div>;
 }
 

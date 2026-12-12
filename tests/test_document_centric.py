@@ -96,7 +96,7 @@ class DocumentToolsTests(unittest.TestCase):
     def hit(n):
         body = f"paragraph {n} " + "x"*275
         return {"node_id": str(n), "document_id": "private-doc", "version_id": "private-version",
-                "content": "manual > Part\n\n" + body, "raw_body": body}
+                "heading_path": ["Part"], "content": "manual > Part\n\n" + body, "raw_body": body}
 
     def test_search_budget_dedupe_evidence_and_scoped_neighbors(self):
         hits = [self.hit(i) for i in range(8)]
@@ -122,6 +122,51 @@ class DocumentToolsTests(unittest.TestCase):
         self.tools.scope.active.clear()
         with self.assertRaisesRegex(RetrievalError, "Unknown evidence"):
             self.tools.expand("E2")
+
+    def test_citation_uses_canonical_offsets_and_displays_the_stored_node(self):
+        metadata = {"document_id": "private-doc", "version_id": "private-version", "title": "manual"}
+        config = {"index_config_id": "test", "chunk_size": 256, "chunk_overlap": 0}
+        self.tools.scope.versions["private-version"]["version"] = "v2"
+        canonical = "# 图传\n\n<!-- page: 3 -->\n\n最大距离 40 公里。\n"
+        self.md.write_text(canonical)
+        node, = build_chunks(canonical, metadata, config, list)
+        self.assertNotIn("raw_body", node.metadata)
+        row = node.metadata | {"node_id": node.id_, "content": node.text}
+        raw = canonical[row["start_offset"]:row["end_offset"]]
+        # An older payload may still contain raw_body. The canonical span takes precedence.
+        for hit in (row, row | {"raw_body": "stale text"}):
+            display, evidence = self.tools.chunks([hit])
+            self.assertEqual(display, "[E1] " + node.text)
+            _, (citation,) = validated_answer("见 [E1]", evidence, "default")
+            self.assertEqual((citation["document_title"], citation["version_label"]), ("manual", "v2"))
+            self.assertNotIn("chunk_text", citation)
+            self.assertEqual(evidence["E1"]["chunk_text"], node.text)
+            self.assertEqual(citation["quoted_text"], raw.replace("<!-- page: 3 -->", "").strip())
+            self.assertEqual((citation["page_start"], citation["node_id"]), (3, node.id_))
+            for invalid in ({"quoted_text": "manual > 图传"}, {"quoted_text": "<!-- page: 3 -->"},
+                            {"quoted_text": "40 公里", "start_offset": row["start_offset"] + 1}):
+                output = {"answer": "[C1]", "citations": [{"evidence_id": "E1", **invalid}]}
+                _, (rejected,) = validated_answer(json.dumps(output), evidence, "default")
+                self.assertEqual((rejected["status"], rejected["link"]), ("unsupported", None))
+        with self.assertRaises(RetrievalError):
+            self.tools.chunks([row | {"end_offset": len(canonical) + 1}])
+        self.md.write_text(canonical.replace("40", "20"))
+        with self.assertRaises(RetrievalError):
+            self.tools.chunks([row])
+
+    def test_unanchored_table_keeps_original_evidence(self):
+        table = "| Item | Value |\n| --- | --- |\n" + "\n".join(
+            f"| Row {i} | {'content ' * 8} |" for i in range(4))
+        config = {"index_config_id": "test", "chunk_size": 128, "chunk_overlap": 0}
+        metadata = {"document_id": "private-doc", "version_id": "private-version", "title": "manual"}
+        nodes = build_chunks(table, metadata, config, list)
+        self.assertGreater(len(nodes), 1)
+        for node in nodes[1:]:
+            self.assertIsNone(node.metadata["start_offset"])
+            _, labels = self.tools.chunks([node.metadata | {"content": node.text}])
+            _, (cite,) = validated_answer("[E1]", labels, "default")
+            self.assertEqual(cite["quoted_text"], node.metadata["raw_body"])
+            self.assertIsNone(cite["start_offset"])
 
     def test_direct_read_expands_only_outside_anchored_range(self):
         scope = self.tools.scope

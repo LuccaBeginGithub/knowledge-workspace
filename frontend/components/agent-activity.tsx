@@ -121,7 +121,6 @@ export function AgentActivity({ reference, thread }: { reference: ActivityRefere
       <ActivitySummaries items={reference.summaries ?? []} />
     </>}
     {trace && <>
-      <p className="muted">{t("Run ID")} {trace.run_id}</p>
       {trace.error && <p className="chat-error">{errorLabel(trace.error)}</p>}
       {trace.calls.length === 0 && <p className="muted">{t("No LLM calls were captured.")}</p>}
       {trace.calls.map((call, index) => <Call key={index} call={call} number={index + 1} results={results} />)}

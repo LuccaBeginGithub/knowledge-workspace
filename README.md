@@ -2,12 +2,24 @@
 
 ## Try the Document-centric workspace
 
+The current project on `master` includes the Document-centric implementation.
 Open [the local Document-centric workspace](http://127.0.0.1:3015/workspace).
 Use **Model** beside **Send** to choose DeepSeek or GLM for the next message.
 You can switch during a conversation. The browser remembers your choice.
 Each reply's **Agent activity** shows the model selected for that turn.
 The OpenRouter default comes from `MODEL_NAME`; additional choices come
 from `agent.workspace_models` in `config.yaml`.
+
+Use the language selector in the navigation bar to choose English or 简体中文.
+The selection persists across pages and reloads. Sources lists the documents first,
+with the original URL or filename and recorded upload date. Collapse **Current Sources**
+to bring **Upload Sources** and **Upload Progress** into view.
+
+Select a conversation by title to reopen it, or choose **New Chat** to start another.
+Enter sends a message after IME composition finishes. Shift + Enter inserts a newline.
+Open a chunk citation to see its document title, version and the full stored chunk.
+If an older index has been replaced and its chunk is unavailable, the card shows
+the saved, validated quotation.
 
 Ask a follow-up to recall an earlier answer. Copilot identifies the
 conversation as its source. Ask it to verify the answer against the

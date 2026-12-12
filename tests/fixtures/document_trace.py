@@ -33,7 +33,7 @@ def scripted_trace(settings):
 
     def row(node, body):
         return {"document_id": "doc", "version_id": "version", "node_id": node,
-                "content": "Test > Test\n\n" + body, "raw_body": body}
+                "heading_path": ["Test"], "content": "Test > Test\n\n" + body, "raw_body": body}
     source, neighbor = row("private-origin", "First paragraph."), row("private-neighbor", "Next paragraph.")
     app = create_app(settings, chat_transport=httpx.MockTransport(provider))
     with patch("backend.agent.tools.hybrid_search", return_value=[source]), \

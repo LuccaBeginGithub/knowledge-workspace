@@ -64,7 +64,7 @@ def validated_answer(raw, evidence, kb_id, gap=None):
             continue
         query = urlencode({"kb_id": kb_id, "version_id": fields["version_id"]})
         document = quote(fields["document_id"], safe="")
-        citation.update({key: actual[key] for key in ("chunk_text", "document_title", "version_label") if key in actual})
+        citation.update({key: actual[key] for key in ("document_title", "version_label") if key in actual})
         citation.update(fields | {"status": "verified", "quoted_text": quoted,
                                   "link": f"/api/source/{document}?{query}"})
     return answer, citations

@@ -103,7 +103,7 @@ export function Sources({ sources, selected, jobs, reloadJobs, onOpen }: Props) 
               aria-current={source.document_id === selected ? "true" : undefined}>{source.name}</button>
             <details className="source-menu">
               <summary aria-label={t("Source actions")}>⋯</summary>
-              <div className="source-actions">
+              <div className="source-actions" onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); }}>
                 {source.active_version_id && <button type="button" onClick={() => startVersion(source)}>{t("New version")}</button>}
                 <button type="button" onClick={() => setDeleting(source)}>{t("Delete")}</button>
               </div>

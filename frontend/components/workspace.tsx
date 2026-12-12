@@ -15,11 +15,11 @@ function CitationExcerpt({ citation, source, close }: { citation: Citation; sour
   const doc = citation.document_id!;
   const version = citation.version_id!;
   const versions = useResource<Version[]>(citation.version_label ? null : documentUrl(doc, "versions"));
-  const chunks = useResource<{id: string; text: string}[]>(citation.node_id && !citation.chunk_text
-    ? documentUrl(doc, "chunks", version) : null);
-  const title = citation.document_title ?? source?.name;
+  const chunks = useResource<{id: string; text: string}[]>(citation.node_id
+    ? documentUrl(doc, "chunks", version, { node_id: citation.node_id }) : null);
+  const title = citation.document_title ?? source?.name ?? t("Source unavailable");
   const label = citation.version_label ?? versions.data?.find(item => item.version_id === version)?.version;
-  const text = citation.chunk_text ?? chunks.data?.find(item => item.id === citation.node_id)?.text;
+  const text = chunks.data?.find(item => item.id === citation.node_id)?.text;
   return <Dialog title={t("Citation excerpt")} onClose={close}>
     <p className="muted">{[title, label].filter(Boolean).join(" · ")}</p>
     {chunks.loading ? <p role="status">{t("Loading chunk…")}</p> : <>
@@ -57,6 +57,7 @@ export function Workspace() {
     const { document_id, version_id, page_start, section_id } = citation;
     if (!document_id || !version_id) return;
     const destination = { document_id, version_id, tab: "Markdown", page: null, section_id } as Target;
+    if (citation.node_id && !forceSection) setQuotation(citation);
     if (!forceSection && page_start) {
       try {
         const response = await fetch(documentUrl(document_id, "view", version_id), { cache: "no-store" });
@@ -82,8 +83,7 @@ export function Workspace() {
   } : null;
   return <main className="workspace" aria-label={t("Workspace")}>
     <section className="pane sources" aria-labelledby="sources-title">
-      <header className="pane-header"><h1 id="sources-title">{t("Sources")}</h1>
-        <span className="pane-count">{sources.data?.length ?? 0}</span></header>
+      <header className="pane-header"><h1 id="sources-title">{t("Sources")}</h1></header>
       {sources.loading && <p className="source-empty" role="status">{t("Loading sources…")}</p>}
       {sources.error && <div className="source-empty"><ReadError message={sources.error} retry={sources.reload} /></div>}
       {sources.data && feed.error && <div className="source-empty"><ReadError message={feed.error} retry={feed.reload} /></div>}

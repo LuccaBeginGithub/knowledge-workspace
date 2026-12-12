@@ -95,11 +95,18 @@ class IngestionTests(unittest.TestCase):
         self.assertEqual([(row["version"], row["status"]) for row in versions],
                          [("v1", "archived"), ("v2", "ready"), ("v3", "failed")])
         self.assertIn("Second fact.", self.client.get(f"/documents/{doc}/parsed").text)
+        listed, = self.client.get("/documents").json()
+        self.assertEqual((listed["original_filename"], listed["active_version"]), ("guide_v1.md", "v2"))
+        self.assertRegex(listed["created_at"], r"^\d{4}-\d{2}-\d{2}")
         historical = self.client.get(f"/documents/{doc}/chunks", params={"version_id": v1["version_id"]}).json()
         active = self.client.get(f"/documents/{doc}/chunks").json()
         self.assertIn("First fact.", historical[0]["text"])
         self.assertIn("Second fact.", active[0]["text"])
         self.assertNotEqual(historical[0]["id"], active[0]["id"])
+        selection = {"node_id": historical[0]["id"], "version_id": v1["version_id"]}
+        self.assertEqual(self.client.get(f"/documents/{doc}/chunks", params=selection).json(), [historical[0]])
+        selection["version_id"] = v2["version_id"]
+        self.assertEqual(self.client.get(f"/documents/{doc}/chunks", params=selection).json(), [])
         self.assertEqual(self.client.get(f"/documents/{doc}/parsed", params={"kb_id": "other"}).status_code, 404)
 
     def test_url_and_kb_scope(self):

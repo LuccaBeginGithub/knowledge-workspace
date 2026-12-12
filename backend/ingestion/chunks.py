@@ -100,6 +100,10 @@ def _provenance(canonical, piece, lower_bound, upper_bound):
     return start, end, page_start, page_end
 
 
+def chunk_prefix(title, path):
+    return " > ".join([title, *path[-3:]]) + "\n\n"
+
+
 def build_chunks(canonical, metadata, config, encode):
     _, separator, body = canonical[4:].partition("\n---\n") if canonical.startswith("---\n") else ("", "", "")
     body = body if separator else canonical
@@ -113,8 +117,7 @@ def build_chunks(canonical, metadata, config, encode):
         sections = list(markdown_sections(source))
     nodes = []
     cursor = len(canonical) - len(body)
-    def prefix(path):
-        return " > ".join([metadata["title"], *path[-3:]]) + "\n\n"
+    prefix = partial(chunk_prefix, metadata["title"])
 
     for text, path in sections:
         start = canonical.find(text, cursor)

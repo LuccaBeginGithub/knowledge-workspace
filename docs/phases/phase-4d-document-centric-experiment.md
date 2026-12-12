@@ -50,7 +50,8 @@ Each chunk is stored, embedded, BM25-indexed and returned to the agent as the sa
 Example first line: `matrice-400/specs > 图传 > 最大信号有效距离`.
 
 - The prefix counts toward the chunk token limit.
-- Keep the raw body, node ID, document and version IDs, page numbers, offsets and neighbour links in the payload for retrieval, expansion and citations. None of this goes to the LLM.
+- Keep the node, document and version identifiers, page ranges, offsets and neighbour links in the private payload. Recover the original passage by slicing the canonical Markdown at its character offsets. Keep a raw body only for fragments with no unique contiguous span, such as a split table with a repeated header.
+- The citation card and Chunk Viewer display the same stored node text. Quotation validation uses the source body with parser page annotations removed.
 
 ## 4. What the LLM sees
 

@@ -7,7 +7,7 @@ const routes: Record<string, RegExp> = {
   PATCH: new RegExp(`^experiments/${id}$`),
   DELETE: new RegExp(`^(?:documents|indexes)/${id}$`),
 };
-const query = new Set(["kb_id", "version_id", "limit", "inline", "confirmed"]);
+const query = new Set(["kb_id", "version_id", "node_id", "limit", "inline", "confirmed"]);
 
 async function proxy(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const path = (await context.params).path.join("/");

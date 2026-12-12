@@ -9,7 +9,7 @@ from llama_index.core.llms import ChatMessage
 from llama_index.core.tools import FunctionTool, ToolOutput
 from pydantic import Field, ValidationError
 
-from backend.ingestion.chunks import CONTINUATION, PAGE, tokenizer
+from backend.ingestion.chunks import CONTINUATION, PAGE, chunk_prefix, tokenizer
 from backend.ingestion.indexes import EMBEDDING_REVISION
 from backend.retrieval.scope import RetrievalError
 from backend.retrieval.search import expand as neighbor_search, search as hybrid_search
@@ -85,28 +85,35 @@ class RunTools:
             parts.append(piece)
         return "\n\n".join(parts) or "No results.", pending
 
+    def chunk_evidence(self, row, markdown):
+        version = self.scope.versions[row["version_id"]]
+        start, end = row.get("start_offset"), row.get("end_offset")
+        if start is None and end is None:
+            # Some table fragments contain repeated headers and have no contiguous source span.
+            raw = row["raw_body"]
+        else:
+            if row["version_id"] not in markdown:
+                markdown[row["version_id"]] = self.markdown(version)
+            source = markdown[row["version_id"]]
+            if not (isinstance(start, int) and isinstance(end, int) and 0 <= start < end <= len(source)):
+                raise RetrievalError("Invalid chunk source offsets.")
+            raw = source[start:end]
+        body = CONTINUATION.sub("", PAGE.sub("", raw)).strip()
+        prefix = chunk_prefix(version.get("title") or version["name"], row["heading_path"])
+        if not body or row["content"] != prefix + body:
+            raise RetrievalError("The chunk does not match its source passage.")
+        return {key: value for key, value in row.items() if key not in ("raw_body", "text")} | {
+            "content": body, "chunk_text": row["content"], "document_title": version["name"],
+            "version_label": version.get("version"),
+        }
+
     def chunks(self, rows, cap=None):
         seen, sources, markdown = set(), [], {}
         for row in rows:
             text = row["content"]
             if text not in seen:
                 seen.add(text)
-                version = self.scope.versions[row["version_id"]]
-                start, end = row.get("start_offset"), row.get("end_offset")
-                if start is None and end is None:
-                    raw = row["raw_body"]
-                else:
-                    if version["version_id"] not in markdown:
-                        markdown[version["version_id"]] = self.markdown(version)
-                    source = markdown[version["version_id"]]
-                    if not (isinstance(start, int) and isinstance(end, int) and 0 <= start < end <= len(source)):
-                        raise RetrievalError("Invalid chunk source offsets.")
-                    raw = source[start:end]
-                body = CONTINUATION.sub("", PAGE.sub("", raw)).strip()
-                if not body or not text.endswith("\n\n" + body):
-                    raise RetrievalError("The chunk does not match its source passage.")
-                sources.append((text, row | {"content": body, "chunk_text": text,
-                                             "document_title": version["name"], "version_label": version.get("version")}))
+                sources.append((text, self.chunk_evidence(row, markdown)))
         return self.render(sources, cap=cap)
 
     def search(self, query: str, documents: list[str] | None = None,

@@ -4,9 +4,9 @@ import { useLanguage } from "../lib/language";
 
 import { useState } from "react";
 import { Button } from "./ui/button";
-import { ReadError } from "./workspace-controls";
+import { ChunkMetadata, ReadError } from "./workspace-controls";
 import { errorText, postJson } from "../lib/workspace";
-import { type Catalog, type Passage, type Recipe, type SearchSettings } from "../lib/lab";
+import { indexLabel, type Catalog, type Passage, type Recipe, type SearchSettings } from "../lib/lab";
 
 const strategyNames: Record<string, string> = { sentence: "Sentence", markdown_then_sentence: "Markdown, then sentence" };
 
@@ -84,7 +84,7 @@ export function SearchControls({ catalog, value, onChange }: {
       onChange={event => onChange({ ...value, index_config_id: event.target.value || null, version_ids: null, document_ids: null })}>
       <option value="">{t("Select a ready index")}</option>
       {indexes.map(index => <option key={index.index_config_id} value={index.index_config_id}>
-        {index.index_config_id === catalog.active_index_config_id ? `${t("Active production")} · ` : ""}{index.collection_name}
+        {index.index_config_id === catalog.active_index_config_id ? `${t("Active production")} · ` : ""}{indexLabel(index, t)}
       </option>)}</select></label>
     <label className="field">{t("Search mode")}<select aria-label={t("Search mode")} value={value.mode}
       onChange={event => onChange({ ...value, mode: event.target.value as SearchSettings["mode"] })}>
@@ -125,8 +125,7 @@ export function PassageList({ passages, catalog }: { passages: Passage[]; catalo
       </p>
       <p className="lab-passage-text">{passage.content}</p>
       {passage.used_as_context === false && <p className="muted">{t("Outside the generation context budget.")}</p>}
-      <details><summary>{t("Metadata")}</summary><pre className="metadata">{JSON.stringify(
-        Object.fromEntries(Object.entries(passage).filter(([key]) => ["start_offset", "end_offset", "page_start", "page_end", "token_count"].includes(key)).map(([key, value]) => [t(key), value])), null, 2)}</pre></details>
+      <ChunkMetadata chunk={passage} />
     </li>;
   })}</ol>;
 }
