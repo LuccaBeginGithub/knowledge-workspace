@@ -37,6 +37,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIs(actual.parameters["parsing"].pop("browser_fallback"), True)
         self.assertEqual(expected.parameters["agent"].pop("workspace_models"),
                          ["deepseek/deepseek-v4.1-flash-1017", "z-ai/glm-5.3-flash"])
+        self.assertEqual(expected.parameters["agent"].pop("final_answer_reserve_fraction"), 0.2)
         self.assertEqual(expected.parameters.pop("document_tools"), {"search_tokens": 2000, "read_chars": 4000, "outline_lines": 40})
         assert_values(actual.parameters, expected.parameters)
         self.assertFalse(actual.chat_configured)

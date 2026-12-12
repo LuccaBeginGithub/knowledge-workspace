@@ -13,6 +13,7 @@ retrieval: {default_mode: hybrid, default_top_k: 5, max_top_k: 30, dense_candida
 context_expansion: {default_num_nodes: 1, max_num_nodes: 5}
 document_read: {max_chars_per_call: 12000}
 agent: {temperature: 0.1, max_tool_calls: 10, max_run_seconds: 120, evidence_token_budget: 16000,
-  max_output_tokens: 2048, workspace_models: [deepseek/deepseek-v4.1-flash-1017, z-ai/glm-5.3-flash]}
+  max_output_tokens: 2048, final_answer_reserve_fraction: 0.2,
+  workspace_models: [deepseek/deepseek-v4.1-flash-1017, z-ai/glm-5.3-flash]}
 observability: {langfuse_enabled: true}
 document_tools: {search_tokens: 2000, read_chars: 4000, outline_lines: 40}

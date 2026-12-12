@@ -982,3 +982,11 @@ New Docling exports omit picture bytes and preserve independently serialized cap
 **Decisions made.** Keep existing version files and active indexes in place so old search nodes, archived or experimental versions and saved quotes remain usable. Map legacy direct-read evidence back to the unchanged source. Use cleaned-text offsets for continuation within a tool read.
 
 **Verification.** `uv run --locked python -m unittest discover -s tests` exited 0 with 73 passing tests. On the provisioned guide, the readable Markdown was 24,201 characters, down from 460,893. Reading “Quick Start Guide” returned the “In the Box” text in one 2,152-character response. All 48 existing chunk passages verified against the saved version. The PDF kept its original SHA-256 digest.
+
+## Phase 5d, step 2, 2026-12-12
+
+Workspace and Retrieval Lab agentic runs close retrieval when ten tool calls have executed, the admitted evidence reaches the existing token cap, or the next result would exceed it. On exhaustion, the selected model receives one tool-free completion with the question, conversation context and exact admitted evidence from the current turn. Citation validation applies to the final answer. Empty, unverifiable or timed-out final output produces an evidence-gap answer in the question's language.
+
+**Decisions made.** Reserve 20% of the existing 120-second run deadline for finalization once a run requests retrieval. Direct conversational responses can use the full deadline. Preserve the stop reason and evidence count in the saved workspace trace. Continue to report genuine provider errors.
+
+**Verification.** `uv run --locked python -m unittest discover -s tests` exited 0 with 76 passing tests. A sequential loop and a 12-request parallel batch each executed exactly ten tools and one tool-free final model call. Exact and overflowing evidence limits, an empty-evidence final call, a slow retrieval, a slow final response and the Lab path were exercised. The next turn's first request omitted the previous raw tool text. Existing history and provider-error checks passed.

@@ -12,7 +12,7 @@ from backend.agent.factory import create_agent, create_llm
 from backend.agent.prompts import chinese_question, evidence_gap, version_clarification
 from backend.agent.stream import provider_error, record_usage
 from backend.agent.tools import RunTools
-from backend.agent.workflow import agent_workflow, total_usage
+from backend.agent.workflow import final_answer, retrieval_events, total_usage
 from backend.experiments.retrieval import evidence_context, resolve_scope, search_test
 from backend.ingestion.chunks import tokenizer
 from backend.retrieval.scope import RetrievalError
@@ -97,7 +97,8 @@ async def run_trial(state, kb_id, query, comparison_id, trial, scope, position):
             if trial.llm_model is not None and trial.llm_model != settings.model_name:
                 raise RetrievalError("Choose a configured OpenRouter model.")
             result["parameters"]["model_requested"] = settings.model_name
-        async with asyncio.timeout(settings.parameters["agent"]["max_run_seconds"]):
+        timeout = settings.parameters["agent"]["max_run_seconds"]
+        async with asyncio.timeout(None if trial.run_mode == "agentic_rag" else timeout):
             if trial.run_mode == "agentic_rag":
                 await agentic_answer(state, scope, query, trial, result, model, usage)
             elif trial.run_mode == "direct_llm":
@@ -192,17 +193,18 @@ async def agentic_answer(state, scope, query, trial, result, model, usage):
     tools = RunTools(scope, settings, state.ingestion.indexes, score_threshold=trial.score_threshold)
     agent = create_agent(settings, state.chat_client, query, tools.functions(), lab_prompt=trial.prompt)
     raw = ""
+    history = [tools.inventory_message(), ChatMessage(role="user", content=query)]
+    deadline = asyncio.get_running_loop().time() + settings.parameters["agent"]["max_run_seconds"]
     try:
-        async with agent_workflow(agent, [tools.inventory_message(), ChatMessage(role="user", content=query)],
-                                  settings.parameters["agent"]["max_tool_calls"]) as handler:
-            async for event in handler.stream_events():
-                if isinstance(event, (AgentOutput, AgentStream)):
-                    record_usage(event.raw, model, usage)
-                if isinstance(event, AgentOutput):
-                    raw = event.response.content or ""
-                if tools.limit_error:
-                    raise RetrievalError(tools.limit_error)
-            await handler
+        async for event in retrieval_events(agent, history, tools, deadline):
+            if isinstance(event, (AgentOutput, AgentStream)):
+                record_usage(event.raw, model, usage)
+            if isinstance(event, AgentOutput):
+                raw = event.response.content or ""
+        if tools.stop_reason:
+            result["parameters"]["retrieval_stop_reason"] = tools.stop_reason
+            result["answer"], result["citations"] = await final_answer(agent, history, tools, query, deadline, model, usage)
+            return
     finally:
         result["tool_calls"] = tools.calls
         result["parameters"]["effective"] = [call["effective_parameters"] for call in tools.calls

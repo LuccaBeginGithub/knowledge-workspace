@@ -41,6 +41,11 @@ def mock_chat(request, *, mode=None, delay=0):
     assert request.url.path.endswith("/chat/completions")
     assert payload["temperature"] == 0.1 and payload["stream"]
     assert payload["max_tokens"] == 2048
+    if not payload.get("tools"):
+        assert "Retrieval has ended" in payload["messages"][0]["content"]
+        answer = "The value is 42. [E1]"
+        return httpx.Response(200, stream=Frames([{"role": "assistant", "content": answer}],
+                              "stop", "final", 1 if mode == "slow-final" else 0))
     assert {tool["function"]["name"] for tool in payload["tools"]} == TOOLS
     results = [item for item in payload["messages"] if item["role"] == "tool"]
     if mode == "429" or (mode == "late-429" and results):
@@ -82,6 +87,6 @@ def mock_chat(request, *, mode=None, delay=0):
                "reasoning_details": [{"type": "reasoning.text", "text": "Original provider reasoning "}]},
               {"reasoning_content": f"continues. {TEST_KEY}"}] + deltas
              if mode == "trace" else deltas),
-            finish, len(results), delay,
+            finish, len(results), 2 if results and mode == "slow-retrieval" else delay,
         ),
     )

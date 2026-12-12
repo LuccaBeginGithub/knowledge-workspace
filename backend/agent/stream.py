@@ -31,7 +31,7 @@ from backend.agent.prompts import version_clarification
 from backend.agent.records import RunRecord
 from backend.agent.tools import RunTools
 from backend.agent.trace import capture_calls, run_trace
-from backend.agent.workflow import agent_workflow, total_usage
+from backend.agent.workflow import final_answer, record_usage, retrieval_events, total_usage
 from backend.agent.workspace import workspace_state
 from backend.retrieval.scope import RetrievalError, snapshot
 
@@ -84,21 +84,6 @@ def run_scope(payload):
     return kb_id, raw.get("documentIds")
 
 
-def record_usage(raw, record, usage):
-    if hasattr(raw, "model_dump"):
-        raw = raw.model_dump()
-    if not isinstance(raw, dict):
-        return
-    if isinstance(raw.get("model"), str):
-        record.model_returned = raw["model"]
-    values = raw.get("usage")
-    if isinstance(values, dict) and isinstance(raw.get("id"), str):
-        counts = {key: values[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens")
-                  if isinstance(values.get(key), int)}
-        if counts:
-            usage[raw["id"]] = counts
-
-
 async def run_events(payload, settings, client, tracing, database, indexes):
     request_id = uuid4().hex
     message_id = uuid4().hex
@@ -136,47 +121,43 @@ async def run_events(payload, settings, client, tracing, database, indexes):
         tools = RunTools(scope, settings, indexes)
         options = settings.parameters["agent"]
         remaining = max(0, options["max_run_seconds"] - (perf_counter() - started))
-        async with asyncio.timeout(remaining), capture_calls(llm_calls):
+        deadline = asyncio.get_running_loop().time() + remaining
+        async with capture_calls(llm_calls):
             functions = tools.functions()
             agent = create_agent(settings, client, question, functions, workspace=viewer is not None)
             history = [tools.inventory_message(), *record.history(), user]
-            async with agent_workflow(agent, history, options["max_tool_calls"]) as handler:
-                async for event in handler.stream_events():
-                    if isinstance(event, (AgentStream, AgentOutput)):
-                        record_usage(event.raw, record, usage)
-                        if isinstance(event, AgentOutput):
-                            raw_answer = event.response.content or ""
-                    elif isinstance(event, ToolCall) and len(announced) < options["max_tool_calls"]:
-                        announced.add(event.tool_id)
-                        yield ToolCallStartEvent(tool_call_id=event.tool_id, tool_call_name=event.tool_name)
-                        yield ToolCallArgsEvent(tool_call_id=event.tool_id, delta=json.dumps(event.tool_kwargs))
-                        yield ToolCallEndEvent(tool_call_id=event.tool_id)
-                    elif isinstance(event, ToolCallResult):
-                        tool_results.append({"id": event.tool_id, "name": event.tool_name,
-                                             "content": event.tool_output.content})
-                        if event.tool_id in announced:
-                            detail = event.tool_output.raw_output
-                            if viewer is not None and isinstance(detail, dict):
-                                if activity := detail.get("activity"):
-                                    yield CustomEvent(name="workspace.activity", value={"toolCallId": event.tool_id} | activity)
-                                if target := detail.get("navigation"):
-                                    yield CustomEvent(name="workspace.navigation", value=target)
-                            yield ToolCallResultEvent(
-                                message_id=uuid4().hex, tool_call_id=event.tool_id,
-                                role="tool", content=event.tool_output.content,
-                            )
-                        if tools.limit_error:
-                            break
-                if tools.limit_error:
-                    error = error_event("budget_exceeded", 422, request_id, tools.limit_error)
-                else:
-                    await handler
-                    if not raw_answer.strip():
-                        error = error_event("empty_answer", 502, request_id, "The chat provider returned an empty answer.")
-                    elif is_version_clarification(raw_answer):
-                        answer = version_clarification(question)
-                    else:
-                        answer, citations = validated_answer(raw_answer, tools.evidence, kb_id)
+            async for event in retrieval_events(agent, history, tools, deadline):
+                if isinstance(event, (AgentStream, AgentOutput)):
+                    record_usage(event.raw, record, usage)
+                    if isinstance(event, AgentOutput):
+                        raw_answer = event.response.content or ""
+                elif isinstance(event, ToolCall) and len(announced) < options["max_tool_calls"]:
+                    announced.add(event.tool_id)
+                    yield ToolCallStartEvent(tool_call_id=event.tool_id, tool_call_name=event.tool_name)
+                    yield ToolCallArgsEvent(tool_call_id=event.tool_id, delta=json.dumps(event.tool_kwargs))
+                    yield ToolCallEndEvent(tool_call_id=event.tool_id)
+                elif isinstance(event, ToolCallResult):
+                    tool_results.append({"id": event.tool_id, "name": event.tool_name,
+                                         "content": event.tool_output.content})
+                    if event.tool_id in announced:
+                        detail = event.tool_output.raw_output
+                        if viewer is not None and isinstance(detail, dict):
+                            if activity := detail.get("activity"):
+                                yield CustomEvent(name="workspace.activity", value={"toolCallId": event.tool_id} | activity)
+                            if target := detail.get("navigation"):
+                                yield CustomEvent(name="workspace.navigation", value=target)
+                        yield ToolCallResultEvent(
+                            message_id=uuid4().hex, tool_call_id=event.tool_id,
+                            role="tool", content=event.tool_output.content,
+                        )
+            if tools.stop_reason:
+                answer, citations = await final_answer(agent, history, tools, question, deadline, record, usage)
+            elif not raw_answer.strip():
+                error = error_event("empty_answer", 502, request_id, "The chat provider returned an empty answer.")
+            elif is_version_clarification(raw_answer):
+                answer = version_clarification(question)
+            else:
+                answer, citations = validated_answer(raw_answer, tools.evidence, kb_id)
     except RetrievalError as exc:
         error = error_event("invalid_run", 422, request_id, str(exc))
     except asyncio.CancelledError:
@@ -193,6 +174,9 @@ async def run_events(payload, settings, client, tracing, database, indexes):
                 llm_calls, tool_results, error.message if error else None,
                 (settings.chat_key, settings.langfuse_secret_key, settings.langfuse_public_key),
             )
+            if tools and tools.stop_reason:
+                trace["retrieval_stop_reason"] = tools.stop_reason
+                trace["evidence_tokens"] = tools.tokens
             record.finish(message_id, question, answer, calls, citations, latency, totals, error.code if error else None, trace)
             if observation:
                 observation.update(metadata={"tools": calls, "latency_ms": latency, "token_usage": totals,

@@ -21,6 +21,7 @@ async def trace_request(request):
         return
     body = json.loads(request.content)
     call = {
+        "tools_enabled": bool(body.get("tools")),
         "model_requested": body.get("model"), "messages": body.get("messages", []),
         "model_returned": None, "provider_id": None, "http_status": None, "finish_reason": None,
         "output": "", "reasoning": "", "reasoning_details": [], "tool_calls": {}, "usage": None,

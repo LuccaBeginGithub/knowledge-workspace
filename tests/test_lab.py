@@ -52,6 +52,9 @@ class LabTests(unittest.TestCase):
         body = json.loads(request.content)
         self.provider_calls.append(body)
         if body["stream"]:
+            if not body.get("tools"):
+                self.assertIn("[E1]", body["messages"][-1]["content"])
+                return httpx.Response(200, stream=Frames([{"role": "assistant", "content": "Blue. [E1]"}], "stop", "final", 0))
             evidence = [message for message in body["messages"] if message["role"] == "tool"]
             if evidence:
                 self.assertTrue(evidence[-1]["content"].startswith("[E1] "))
@@ -192,6 +195,17 @@ class LabTests(unittest.TestCase):
         catalog = self.client.get("/indexes").json()
         frozen = next(row for row in catalog["indexes"] if row["index_config_id"] == experiment)
         self.assertEqual((frozen["status"], frozen["document_version_ids"]), ("failed", [document]))
+
+    def test_agentic_trial_finishes_with_admitted_evidence_at_budget(self):
+        index = self.build(self.upload()["version_id"])["index_config_id"]
+        with patch.dict(self.settings.parameters["agent"], max_tool_calls=1):
+            response = self.client.post("/experiments/run", json={"query": QUERY, "trials": [
+                {"run_mode": mode, "index_config_id": index} for mode in ("agentic_rag", "retrieval_only")]})
+        trial = response.json()["trials"][0]
+        self.assertIsNone(trial["error"])
+        self.assertEqual(trial["parameters"]["retrieval_stop_reason"], "tool_calls")
+        self.assertEqual(trial["citations"][0]["status"], "verified")
+        self.assertEqual(len(trial["tool_calls"]), 1)
 
     def test_four_trial_modes_citations_history_and_traces(self):
         tracer = Mock()

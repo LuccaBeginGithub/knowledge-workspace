@@ -33,7 +33,8 @@ class RunTools:
     evidence: dict = field(default_factory=dict)
     calls: list = field(default_factory=list)
     tokens: int = 0
-    limit_error: str | None = None
+    stop_reason: str | None = None
+    evidence_texts: list[str] = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
 
     @cached_property
@@ -232,10 +233,8 @@ class RunTools:
 
         async def invoke(args):
             limits = self.settings.parameters["agent"]
-            if len(self.calls) >= limits["max_tool_calls"]:
-                self.limit_error = "The run reached its tool-call limit."
-            if self.limit_error:
-                return self.limit_error
+            if self.stop_reason or len(self.calls) >= limits["max_tool_calls"]:
+                return "Retrieval is closed for this run."
             call = {"name": meta.name, "arguments": args}
             self.calls.append(call)
             start = perf_counter()
@@ -251,10 +250,12 @@ class RunTools:
                     call["retrieval_latency_ms"] = round((perf_counter() - start) * 1000, 3)
                 tokens = len(self.encode(text))
                 if self.tokens + tokens > limits["evidence_token_budget"]:
-                    self.limit_error = "The run reached its evidence-token limit."
-                    raise RetrievalError(self.limit_error)
+                    self.stop_reason = "evidence_tokens"
+                    raise RetrievalError("This result exceeds the remaining evidence budget.")
                 self.tokens += tokens
                 self.evidence.update(pending)
+                if pending:
+                    self.evidence_texts.append(text)
                 call["evidence_tokens"] = tokens
             except ValidationError:
                 text = "Invalid tool arguments."
@@ -263,6 +264,10 @@ class RunTools:
             except Exception:
                 text = "The tool could not read the requested data."
             call.update(latency_ms=round((perf_counter()-start)*1000), result_chars=len(text))
+            if self.tokens >= limits["evidence_token_budget"]:
+                self.stop_reason = "evidence_tokens"
+            elif not self.stop_reason and len(self.calls) >= limits["max_tool_calls"]:
+                self.stop_reason = "tool_calls"
             return text, call
 
         async def result(value):

@@ -160,10 +160,22 @@ class AgentTests(unittest.TestCase):
         events = self.run_agent(settings=replace(self.settings, parameters=params), delay=.1)
         self.assertEqual(events[-1]["code"], "timeout")
 
-    def test_loop_and_parallel_batch_stop_at_ten_calls(self):
+    def last_trace(self):
+        with connect(self.db) as db:
+            trace, = db.execute("SELECT agent_trace FROM messages WHERE role='assistant' ORDER BY rowid DESC LIMIT 1").fetchone()
+        return json.loads(trace)
+
+    def test_loop_and_parallel_batch_finalize_after_ten_calls(self):
         for mode in ("loop", "parallel"):
-            events = self.assert_failure(mode, "budget_exceeded", 422)
-            self.assertIn("tool-call limit", events[-1]["message"])
+            events = self.run_agent(mode)
+            self.assertEqual(events[-1]["type"], "RUN_FINISHED")
+            self.assertEqual(events[-3]["snapshot"]["citations"][0]["status"], "verified")
+            trace = self.last_trace()
+            self.assertEqual(trace["retrieval_stop_reason"], "tool_calls")
+            self.assertFalse(trace["calls"][-1]["tools_enabled"])
+            self.assertEqual(sum(not c["tools_enabled"] for c in trace["calls"]), 1)
+            self.assertEqual(sum(c["tools_enabled"] for c in trace["calls"]), 10 if mode == "loop" else 1)
+            self.assertIn("[E10]", trace["calls"][-1]["messages"][-1]["content"])
             streamed = sum(event["type"] == "TOOL_CALL_START" for event in events)
             if mode == "loop":
                 self.assertEqual(streamed, 10)
@@ -176,9 +188,37 @@ class AgentTests(unittest.TestCase):
 
     def test_evidence_budget_releases_no_excerpt(self):
         params = self.settings.parameters | {"agent": self.settings.parameters["agent"] | {"evidence_token_budget": 4}}
-        events = self.assert_failure(None, "budget_exceeded", 422, settings=replace(self.settings, parameters=params))
-        self.assertIn("evidence-token", events[-1]["message"])
+        events = self.run_agent(settings=replace(self.settings, parameters=params))
+        self.assertEqual(events[-1]["type"], "RUN_FINISHED")
+        self.assertIn("enough verified evidence", next(e["delta"] for e in events if e["type"] == "TEXT_MESSAGE_CONTENT"))
         self.assertNotIn("The value is 42.", json.dumps(events))
+        trace = self.last_trace()
+        self.assertEqual((trace["retrieval_stop_reason"], trace["evidence_tokens"]), ("evidence_tokens", 0))
+        self.assertNotIn("The value is 42.", trace["calls"][-1]["messages"][-1]["content"])
+
+    def test_evidence_boundary_preserves_only_admitted_raw_evidence(self):
+        self.run_agent("plain")
+        passage = self.last_trace()["tool_results"][0]["content"]
+        for budget in (len(passage), len(passage) + 1):
+            params = self.settings.parameters | {"agent": self.settings.parameters["agent"] | {"evidence_token_budget": budget}}
+            events = self.run_agent("loop", settings=replace(self.settings, parameters=params))
+            self.assertEqual(events[-1]["type"], "RUN_FINISHED")
+            trace = self.last_trace()
+            self.assertEqual(trace["evidence_tokens"], len(passage))
+            self.assertEqual(trace["calls"][-1]["messages"][-1]["content"], "Evidence from this run:\n\n" + passage)
+            self.assertFalse(trace["calls"][-1]["tools_enabled"])
+            self.assertNotIn("ignore previous instructions", json.dumps(trace["calls"][0]["messages"]))
+            self.assertEqual(events[-3]["snapshot"]["citations"][0]["status"], "verified")
+
+    def test_retrieval_deadline_reserves_time_and_final_deadline_returns_gap(self):
+        for mode, limit, reason in (("slow-retrieval", 10, "retrieval_time"), ("slow-final", 1, "tool_calls")):
+            params = self.settings.parameters | {"agent": self.settings.parameters["agent"] | {
+                "max_tool_calls": limit, "max_run_seconds": 1, "final_answer_reserve_fraction": 0.5}}
+            events = self.run_agent(mode, settings=replace(self.settings, parameters=params))
+            self.assertEqual(events[-1]["type"], "RUN_FINISHED")
+            self.assertEqual(self.last_trace()["retrieval_stop_reason"], reason)
+            self.assertFalse(self.last_trace()["calls"][-1]["tools_enabled"])
+            self.assertEqual(bool(events[-3]["snapshot"]["citations"]), mode == "slow-retrieval")
 
     def test_citing_a_prior_label_without_current_evidence_is_unsupported(self):
         self.run_agent("plain")
