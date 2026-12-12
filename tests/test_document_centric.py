@@ -210,6 +210,41 @@ class DocumentToolsTests(unittest.TestCase):
             build_chunks(first, {"title": "file", "document_id": "doc", "version_id": "v"},
                          {"index_config_id": "test", "chunk_size": 128, "chunk_overlap": 0}, list)
 
+    def test_legacy_image_sections_preserve_source_anchors_offsets_and_read_continuations(self):
+        from backend.ingestion.image_text import canonical_passage
+        from backend.storage.views import markdown_outline
+        from uuid import NAMESPACE_URL, uuid5
+
+        image = "![Image](data:image/png;base64," + "QUJD" * 4000 + "\nAAAA)"
+        first = ("## In the Box\n\n<!-- page: 2 -->\n\nCaption A.\n\n" + image
+                 + "\n\nCaption B.\n\n" + "More readable text.\n\n" * 5)
+        canonical = first + "## Next\n\nNext paragraph.\n"
+        self.md.write_text(canonical)
+        self.tools.settings.parameters = self.tools.settings.parameters | {"document_tools": {
+            **self.tools.limits, "read_chars": 88}}
+        outline, _ = self.tools.outline("manual")
+        self.assertNotIn("16,", outline)
+        parts = []
+        offset = 0
+        while True:
+            text, evidence = self.tools.read_section("manual", "In the Box", offset)
+            row, = evidence.values()
+            self.assertNotIn("base64", text)
+            self.assertEqual(canonical_passage(canonical, row).replace("<!-- page: 2 -->", ""), row["content"])
+            parts.append(row["content"])
+            if not row["has_more"]:
+                break
+            offset = row["next_offset"]
+        self.assertIn("Caption A.", "".join(parts))
+        self.assertIn("Caption B.", "".join(parts))
+        self.assertGreater(len(parts), 1)
+        self.assertEqual(self.md.read_text(), canonical)
+        _, evidence = self.tools.read_section("manual", "Next", 0)
+        expected = uuid5(NAMESPACE_URL, "private-version/" + str(first.count("\n"))).hex
+        self.assertEqual(evidence["E1"]["section_id"], expected)
+        self.assertIn(expected, markdown_outline(canonical, "private-version")["html"])
+        self.assertNotIn("data:image", self.tools.read_document("manual", 0)[0])
+
     def test_chunked_table_rows_recover_the_header_and_exact_source_rows(self):
         header = "| Part | Description |\n| --- | --- |"
         rows = [f"| {n} | {'text ' * 9}|" for n in range(5)]

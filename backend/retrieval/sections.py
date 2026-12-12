@@ -36,7 +36,7 @@ def markdown_tokens(markdown):
     return start, MARKDOWN.parse("".join(lines[start:]))
 
 
-def parse_markdown_sections(markdown: str, version_id: str) -> list[Section]:
+def parse_markdown_sections(markdown: str, version_id: str, *, source_lines=None) -> list[Section]:
     start, tokens = markdown_tokens(markdown)
     line_count = len(markdown.splitlines())
     headings = [(start + token.map[0], int(token.tag[1:]), tokens[index + 1].content)
@@ -48,7 +48,8 @@ def parse_markdown_sections(markdown: str, version_id: str) -> list[Section]:
             stack.pop()
         stack.append((level, title))
         end = next((text_line for text_line, next_level, _ in headings[index + 1:] if next_level <= level), line_count)
-        sections.append(Section(uuid5(NAMESPACE_URL, f"{version_id}/{position}").hex,
+        anchor_line = source_lines[position] if source_lines else position
+        sections.append(Section(uuid5(NAMESPACE_URL, f"{version_id}/{anchor_line}").hex,
                                 title, level, [value for _, value in stack], position, end))
     return sections
 

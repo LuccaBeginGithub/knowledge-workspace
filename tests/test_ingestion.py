@@ -69,6 +69,24 @@ class IngestionTests(unittest.TestCase):
         return self.wait(self.client.post(endpoint, params={"kb_id": kb}, data=data,
                                           files={"file": (filename, content)}), kb)
 
+    def test_new_ingestion_persists_clean_markdown_and_original_bytes(self):
+        content = ('# Kit\n\n<!-- page: 2 -->\n\n![Image](data:image/png;base64,AAAA)\n\n'
+                   '![Battery](data:image/png;base64,AAAA "Figure 1")\n\n'
+                   '<img src="data:image/jpeg;base64,AAAA" alt="Diagram">\n\n'
+                   '| Part | Count |\n|---|---|\n| Cable | 2 |\n\nOCR text.').encode()
+        job = self.upload("kit.md", content)
+        self.assertEqual(job["state"], "Ready", job)
+        doc = job["document_id"]
+        with connect(self.app.state.database) as db:
+            path, = db.execute("SELECT markdown_path FROM document_versions WHERE document_id=?", (doc,)).fetchone()
+        stored = (self.settings.data_dir / path).read_text()
+        self.assertEqual(self.client.get(f"/documents/{doc}/original").content, content)
+        self.assertEqual(self.client.get(f"/documents/{doc}/parsed").text, stored)
+        for removed in ("base64", "![", "<img"):
+            self.assertNotIn(removed, stored)
+        for kept in ("Battery", "Figure 1", "Diagram", "OCR text.", "| Cable | 2 |", "<!-- page: 2 -->"):
+            self.assertIn(kept, stored)
+
     def test_dedup_versions_failure_and_history(self):
         v1 = self.upload("guide_v1.md", b"# Guide\n\nFirst fact.")
         self.assertEqual(v1["state"], "Ready", v1)

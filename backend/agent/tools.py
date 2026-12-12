@@ -10,7 +10,7 @@ from llama_index.core.tools import FunctionTool, ToolOutput
 from pydantic import Field, ValidationError
 
 from backend.ingestion.chunks import CONTINUATION, PAGE, chunk_prefix, tokenizer
-from backend.ingestion.image_text import canonical_passage, source_intervals
+from backend.ingestion.image_text import IndexText, canonical_passage, source_intervals
 from backend.ingestion.indexes import EMBEDDING_REVISION
 from backend.retrieval.scope import RetrievalError
 from backend.retrieval.search import expand as neighbor_search, search as hybrid_search
@@ -61,6 +61,12 @@ class RunTools:
             return contained(self.settings.data_dir, row["markdown_path"]).read_text(encoding="utf-8")
         except (OSError, ValueError, TypeError):
             raise RetrievalError("The parsed Markdown is unavailable.") from None
+
+    def readable_sections(self, row):
+        original = self.markdown(row)
+        view = IndexText.from_markdown(original)
+        lines = view.source_lines(original)
+        return view, parse_markdown_sections(view.text, row["version_id"], source_lines=lines), lines
 
     @staticmethod
     def section(sections, document, name):
@@ -128,10 +134,9 @@ class RunTools:
     def outline(self, document: str, section: str | None = None, offset: Annotated[int, Field(ge=0)] = 0):
         """List direct child paths, subsection counts and approximate sizes. Follow the printed offset."""
         row = self.document(document)
-        md = self.markdown(row)
-        sections = parse_markdown_sections(md, row["version_id"])
+        view, sections, _ = self.readable_sections(row)
         parent = self.section(sections, document, section) if section is not None else None
-        lines = md.splitlines(keepends=True)
+        lines = view.text.splitlines(keepends=True)
         children = [s for s in sections if len(s.heading_path) == (len(parent.heading_path) + 1 if parent else 1)
                     and (parent is None or parent.start_line < s.start_line < parent.end_line)]
         start = max(0, offset-1)
@@ -156,9 +161,9 @@ class RunTools:
 
     def read(self, document, section_name, offset):
         row = self.document(document)
-        md = self.markdown(row)
+        view, sections, source_lines = self.readable_sections(row)
+        md = view.text
         lines = md.splitlines(keepends=True)
-        sections = parse_markdown_sections(md, row["version_id"])
         if section_name is None:
             start, _ = markdown_tokens(md)
             section = Section("", "", 0, [], start, len(lines))
@@ -177,16 +182,21 @@ class RunTools:
         if not raw.strip():
             return "No content.", {}
         start_pos = sum(map(len, lines[:section.start_line])) + offset
+        spans = view.source_ranges(start_pos, start_pos + len(part["content"]))
+        if source_lines:
+            part.update(start_line=source_lines[part["start_line"]], end_line=source_lines[part["end_line"]])
         item = dict(part, content=raw, document_title=document, version_label=row.get("version"), document_id=row["document_id"], version_id=row["version_id"],
-                    start_offset=start_pos, end_offset=start_pos+len(part["content"]),
+                    start_offset=spans[0][0], end_offset=spans[-1][1],
                     section_id=section.section_id or None, heading_path=section.heading_path)
+        if len(spans) > 1:
+            item["source_spans"] = spans
         text = header + "\n\n" + raw
         if part["has_more"]:
             text += f"\n(continues, offset={part['next_offset']})"
         return self.render([(text, item)])
 
     def read_section(self, document: str, section: str, offset: Annotated[int, Field(ge=0)] = 0):
-        """Read a section by a full path or unique trailing path. Follow the printed offset."""
+        """Read a section by its path. Follow printed offsets. For image-only details, state the text limitation and refer to the original."""
         return self.read(document, section, offset)
 
     def read_document(self, document: str, offset: Annotated[int, Field(ge=0)] = 0):
@@ -202,8 +212,9 @@ class RunTools:
             rows = neighbor_search(self.indexes, self.scope, origin, "both", count, 2*count+1)
             return self.chunks([r for r in rows if r["node_id"] != origin])
         nodes = self.indexes.chunks(self.scope.index, self.scope.kb_id, item["document_id"], item["version_id"])
+        evidence_spans = source_intervals(item)
         overlap = [i for i, node in enumerate(nodes) if any(
-            left < item["end_offset"] and item["start_offset"] < right for left, right in source_intervals(node)
+            left < end and start < right for left, right in source_intervals(node) for start, end in evidence_spans
         )]
         if not overlap:
             return "No reliable neighboring chunks.", {}

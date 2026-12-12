@@ -3,6 +3,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pypdfium2 import PdfiumError
 
+from backend.ingestion.image_text import IndexText
 from backend.retrieval.scope import RetrievalError
 from backend.retrieval.sections import parse_markdown_sections
 from backend.storage.views import artifact, pdf_page_count
@@ -62,7 +63,9 @@ def check_section(root, row, section_id):
         markdown = artifact(root, row, "markdown_path").read_text(encoding="utf-8")
     except (OSError, ValueError):
         raise RetrievalError("The parsed Markdown is unavailable.") from None
-    if section_id not in {section.section_id for section in parse_markdown_sections(markdown, row["version_id"])}:
+    view = IndexText.from_markdown(markdown)
+    sections = parse_markdown_sections(view.text, row["version_id"], source_lines=view.source_lines(markdown))
+    if section_id not in {section.section_id for section in sections}:
         raise RetrievalError("Unknown section ID for this document version.")
 
 

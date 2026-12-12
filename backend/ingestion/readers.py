@@ -9,6 +9,7 @@ from llama_index.readers.web import BeautifulSoupWebReader
 from markdown_it import MarkdownIt
 from markdownify import markdownify
 
+from backend.ingestion.image_text import IndexText
 from backend.ingestion.jobs import IngestionError
 from backend.ingestion.reader_tables import dji_specs, merge_issue_tables
 
@@ -71,7 +72,7 @@ def converter(do_ocr, table_structure, table_mode, languages):
 
     ocr_options = RapidOcrOptions(lang=rapidocr_languages(languages)) if do_ocr else RapidOcrOptions()
     options = PdfPipelineOptions(
-        do_ocr=do_ocr, do_table_structure=table_structure, generate_picture_images=True,
+        do_ocr=do_ocr, do_table_structure=table_structure, generate_picture_images=False,
         ocr_options=ocr_options,
     )
     options.table_structure_options.mode = TableFormerMode(table_mode)
@@ -88,10 +89,11 @@ def docling_markdown(path: Path, options, raw_hash):
         captured.append(doc)
         return str(file_path)
 
+    export = {"image_mode": ImageRefMode.PLACEHOLDER, "image_placeholder": ""}
     reader = DoclingReader(
         doc_converter=converter(options["do_ocr"], options["table_structure"], options["table_mode"],
                                 tuple(options["ocr_languages"])),
-        md_export_kwargs={"image_mode": ImageRefMode.EMBEDDED},
+        md_export_kwargs=export,
         id_func=capture,
     )
     (result,) = reader.load_data(path)
@@ -99,7 +101,7 @@ def docling_markdown(path: Path, options, raw_hash):
     markdown = result.text
     if path.suffix == ".pdf" and options["preserve_page_numbers"] and document.pages:
         pages = {
-            number: document.export_to_markdown(page_no=number, image_mode=ImageRefMode.EMBEDDED)
+            number: document.export_to_markdown(page_no=number, **export)
             for number in sorted(document.pages)
         }
         if raw_hash == KNOWN_ISSUES_HASH:
@@ -123,6 +125,7 @@ def parse(path, options, *, source_url=None, raw_hash=None, fallback_title=None)
                 markdown = body
     else:
         markdown, title, lang = docling_markdown(path, options, raw_hash)
+    markdown = IndexText.from_markdown(markdown).text
     if not markdown.strip():
         raise IngestionError("The reader extracted no content.")
     title = next((heading for level, heading in headings(markdown) if level == 1), title)

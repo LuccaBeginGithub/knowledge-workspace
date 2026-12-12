@@ -168,7 +168,7 @@ def build_chunks(canonical, metadata, config, encode):
             identity = f'{config["index_config_id"]}/{metadata["version_id"]}/{index}'
             if projection.cuts:
                 # Old citations must not resolve to a different passage at the same ordinal.
-                identity += "/omit-image-data-v1"
+                identity += "/clean-markdown-v2"
             node_id = str(uuid5(NAMESPACE_URL, identity))
             spans = [span for left, right in ranges for span in projection.source_ranges(left, right)]
             offset, stop = (spans[0][0], spans[-1][1]) if spans else (None, None)

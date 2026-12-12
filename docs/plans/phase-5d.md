@@ -9,8 +9,8 @@ Workspace and Retrieval Lab agentic runs both use the same tool counters. The wo
 ## Implementation and checks
 
 1. **Canonical text and compatibility**
-   - [ ] Generate image-free Markdown before heading extraction, page indexing and chunking. Preserve tables, textual captions, OCR text and page markers. Verify the original file bytes and rendered PDF.
-   - [ ] Use the same clean text for outlines, direct reading and indexing. Preserve existing document versions, stored quotations, section links and canonical source offsets. Verify a legacy guide and a newly ingested fixture, including an image between text passages and a continued read.
+   - [x] Generate image-free Markdown before heading extraction, page indexing and chunking. Preserve tables, textual captions, OCR text and page markers. Verify the original file bytes and rendered PDF.
+   - [x] Use the same clean text for outlines, direct reading and indexing. Preserve existing document versions, stored quotations, section links and canonical source offsets. Verify a legacy guide and a newly ingested fixture, including an image between text passages and a continued read.
 2. **Finish within existing budgets**
    - [ ] Stop retrieval at the call, evidence or retrieval-time boundary and reserve part of the existing deadline for a final model call with tools disabled. Give it only the question, appropriate conversation context and admitted evidence from this run. Verify citations and provide a localized evidence-gap answer where needed.
    - [ ] Exercise workspace and Lab paths. Test sequential and parallel tool exhaustion, exact and exceeded evidence budgets, empty evidence, deadline handling, and admission of raw evidence within a run without replay across user turns. Keep ordinary provider errors distinguishable.

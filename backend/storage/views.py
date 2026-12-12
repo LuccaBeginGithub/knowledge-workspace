@@ -4,6 +4,7 @@ from threading import Lock
 
 from bs4 import BeautifulSoup
 
+from backend.ingestion.image_text import IndexText
 from backend.retrieval.sections import MARKDOWN, markdown_tokens, parse_markdown_sections
 from backend.storage.files import contained
 
@@ -65,9 +66,10 @@ def snapshot_html(path):
 
 
 def markdown_outline(markdown, version_id):
-    sections = parse_markdown_sections(markdown, version_id)
+    view = IndexText.from_markdown(markdown)
+    sections = parse_markdown_sections(view.text, version_id, source_lines=view.source_lines(markdown))
     starts = {section.start_line: section.section_id for section in sections}
-    start, tokens = markdown_tokens(markdown)
+    start, tokens = markdown_tokens(view.text)
     for token in tokens:
         if token.type == "heading_open":
             token.attrSet("id", starts[start + token.map[0]])

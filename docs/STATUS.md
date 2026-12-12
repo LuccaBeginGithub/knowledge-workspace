@@ -974,3 +974,11 @@ SHA-256 digests. The temporary verification collection was removed.
 | `POST /chunking/preview` through the workspace on port 3015 | All 48 preview passages exactly matched their active stored chunks. Each stored chunk had a verified citation and a page range within the eight-page PDF. |
 | `POST /retrieval/test` restricted to the guide, query `电源按键` | Hybrid, keyword and semantic searches each returned three passages. Every returned passage matched its stored node and passed citation validation. |
 | Playwright on port 3015 | Opened the original PDF and rendered its first two pages, opened Markdown, and compared all 48 displayed chunks to their stored text while navigating the Chunk Viewer. |
+
+## Phase 5d, step 1, 2026-12-12
+
+New Docling exports omit picture bytes and preserve independently serialized captions and text. All ingestion formats pass through the shared image cleaner before heading extraction. Legacy files use its read-time projection in the workspace and retrieval tools. Existing stored chunk citations still resolve in their original coordinate space. Wrapped image data uses a line map for historical section anchors.
+
+**Decisions made.** Keep existing version files and active indexes in place so old search nodes, archived or experimental versions and saved quotes remain usable. Map legacy direct-read evidence back to the unchanged source. Use cleaned-text offsets for continuation within a tool read.
+
+**Verification.** `uv run --locked python -m unittest discover -s tests` exited 0 with 73 passing tests. On the provisioned guide, the readable Markdown was 24,201 characters, down from 460,893. Reading “Quick Start Guide” returned the “In the Box” text in one 2,152-character response. All 48 existing chunk passages verified against the saved version. The PDF kept its original SHA-256 digest.
