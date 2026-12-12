@@ -962,3 +962,15 @@ tokens. Ingestion, index rebuilds and the Retrieval Lab use the same builder.
   active version's points. For the guide, all 48 replacement chunks cover the
   retained source text and all 48 citations validate against the original
   Markdown. Ten table chunks use separate header and data ranges.
+
+The active guide index now contains 48 chunks. All 1,891 old point IDs were
+removed. The other four documents retained all 111 points, including identical
+payloads and vectors. The PDF and canonical Markdown matched their pre-rebuild
+SHA-256 digests. The temporary verification collection was removed.
+
+| Check | Result |
+| --- | --- |
+| `uv run --locked python -m unittest discover -s tests` and `pnpm --dir frontend lint` | Both exited 0. All 71 regression tests passed, including exact citation recovery around image data and repeated table headers. |
+| `POST /chunking/preview` through the workspace on port 3015 | All 48 preview passages exactly matched their active stored chunks. Each stored chunk had a verified citation and a page range within the eight-page PDF. |
+| `POST /retrieval/test` restricted to the guide, query `电源按键` | Hybrid, keyword and semantic searches each returned three passages. Every returned passage matched its stored node and passed citation validation. |
+| Playwright on port 3015 | Opened the original PDF and rendered its first two pages, opened Markdown, and compared all 48 displayed chunks to their stored text while navigating the Chunk Viewer. |
