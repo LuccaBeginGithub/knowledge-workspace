@@ -12,6 +12,7 @@ from backend.config import load_settings
 from backend.storage.database import connect
 from backend.storage.files import contained
 from backend.ingestion.chunks import tokenizer
+from backend.ingestion.image_text import canonical_passage
 from backend.ingestion.indexes import DENSE, SPARSE, EMBEDDING_REVISION, embedding_model
 from backend.retrieval.sparse import PHASE_ZERO_PREPROCESSING, sparse_encoder, sparse_text
 
@@ -21,9 +22,13 @@ def main():
     settings = load_settings(root)
     client = QdrantClient(url=settings.qdrant_url)
     name = "test_4d_document"
-    points, cursor = client.scroll(name, limit=128, with_payload=True)
-    assert cursor is None and len(points) == client.count(name, exact=True).count
-    nodes = [metadata_dict_to_node(p.payload) for p in points]
+    nodes, cursor = [], None
+    while True:
+        points, cursor = client.scroll(name, offset=cursor, limit=128, with_payload=True)
+        nodes.extend(metadata_dict_to_node(p.payload) for p in points)
+        if cursor is None:
+            break
+    assert len(nodes) == client.count(name, exact=True).count
     options = settings.parameters["embedding"]
     encode = tokenizer(options["model"], EMBEDDING_REVISION)
     lengths = [len(encode(n.text)) for n in nodes]
@@ -55,7 +60,7 @@ def main():
     with connect(root / "data-4d/app.db", read_only=True) as db:
         path, = db.execute("SELECT markdown_path FROM document_versions WHERE version_id=?", (cite["version_id"],)).fetchone()
     canonical = contained(root / "data-4d", path).read_text(encoding="utf-8")
-    original = canonical[node.metadata["start_offset"]:node.metadata["end_offset"]] if node.metadata["start_offset"] is not None else node.metadata["raw_body"]
+    original = canonical_passage(canonical, node.metadata)
     report = {"points_checked": len(nodes), "max_chunk_tokens": max(lengths), "neighbor_chains": len(versions),
               "node": node.id_, "version": cite["version_id"], "stored_text": node.text,
               "dense_input": node.text, "sparse_callback_input": node.get_content(metadata_mode=MetadataMode.EMBED),

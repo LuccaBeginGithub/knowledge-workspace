@@ -10,6 +10,7 @@ from llama_index.core.tools import FunctionTool, ToolOutput
 from pydantic import Field, ValidationError
 
 from backend.ingestion.chunks import CONTINUATION, PAGE, chunk_prefix, tokenizer
+from backend.ingestion.image_text import canonical_passage, source_intervals
 from backend.ingestion.indexes import EMBEDDING_REVISION
 from backend.retrieval.scope import RetrievalError
 from backend.retrieval.search import expand as neighbor_search, search as hybrid_search
@@ -87,17 +88,12 @@ class RunTools:
 
     def chunk_evidence(self, row, markdown):
         version = self.scope.versions[row["version_id"]]
-        start, end = row.get("start_offset"), row.get("end_offset")
-        if start is None and end is None:
-            # Some table fragments contain repeated headers and have no contiguous source span.
-            raw = row["raw_body"]
-        else:
-            if row["version_id"] not in markdown:
-                markdown[row["version_id"]] = self.markdown(version)
-            source = markdown[row["version_id"]]
-            if not (isinstance(start, int) and isinstance(end, int) and 0 <= start < end <= len(source)):
-                raise RetrievalError("Invalid chunk source offsets.")
-            raw = source[start:end]
+        if row.get("start_offset") is not None and row["version_id"] not in markdown:
+            markdown[row["version_id"]] = self.markdown(version)
+        try:
+            raw = canonical_passage(markdown.get(row["version_id"], ""), row)
+        except ValueError as error:
+            raise RetrievalError(str(error)) from error
         body = CONTINUATION.sub("", PAGE.sub("", raw)).strip()
         prefix = chunk_prefix(version.get("title") or version["name"], row["heading_path"])
         if not body or row["content"] != prefix + body:
@@ -206,8 +202,9 @@ class RunTools:
             rows = neighbor_search(self.indexes, self.scope, origin, "both", count, 2*count+1)
             return self.chunks([r for r in rows if r["node_id"] != origin])
         nodes = self.indexes.chunks(self.scope.index, self.scope.kb_id, item["document_id"], item["version_id"])
-        overlap = [i for i,n in enumerate(nodes) if n.get("start_offset") is not None and
-                   n["start_offset"] < item["end_offset"] and item["start_offset"] < n["end_offset"]]
+        overlap = [i for i, node in enumerate(nodes) if any(
+            left < item["end_offset"] and item["start_offset"] < right for left, right in source_intervals(node)
+        )]
         if not overlap:
             return "No reliable neighboring chunks.", {}
         first, last = overlap[0], overlap[-1]

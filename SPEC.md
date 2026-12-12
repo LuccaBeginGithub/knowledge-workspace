@@ -36,6 +36,7 @@ Four stores only. Nothing else holds document content.
 
 - URL ingestion reads the static HTML or PDF bytes fetched through the guarded HTTP(S) client. Browser fallback is deferred. Content generated only by JavaScript is unavailable, and empty shells and detected challenge pages produce Failed jobs.
 - PDF OCR uses RapidOCR PP-OCRv6 small on ONNX Runtime. The configured Chinese and English pair maps to one recognition pass. An image-only PDF verified mixed Simplified Chinese and English on the same line. Numeric transcription can contain errors.
+- Indexing skips embedded image data before tokenization and keeps extracted text, captions and descriptive alt text. Character offsets refer to the canonical Markdown. A chunk can reference multiple source ranges around an image or across table rows.
 - The production Qdrant alias `dji_production` points to the physical collection for the active index configuration. A sparse preprocessing change rebuilds that index from stored Markdown and switches the alias after validation.
 
 ## Phases

@@ -14,6 +14,8 @@ from backend.agent.citations import validated_answer
 from backend.agent.tools import RunTools
 from backend.config import load_settings
 from backend.ingestion.chunks import build_chunks
+from backend.ingestion.image_text import IndexText
+from backend.ingestion.jobs import IngestionError
 from backend.ingestion.indexes import Indexes, desired_index
 from backend.ingestion.titles import allocate_title, source_title
 from backend.retrieval.scope import RetrievalError
@@ -144,7 +146,8 @@ class DocumentToolsTests(unittest.TestCase):
             self.assertEqual(citation["quoted_text"], raw.replace("<!-- page: 3 -->", "").strip())
             self.assertEqual((citation["page_start"], citation["node_id"]), (3, node.id_))
             for invalid in ({"quoted_text": "manual > 图传"}, {"quoted_text": "<!-- page: 3 -->"},
-                            {"quoted_text": "40 公里", "start_offset": row["start_offset"] + 1}):
+                            {"quoted_text": "40 公里", "start_offset": row["start_offset"] + 1},
+                            {"quoted_text": "40 公里", "source_spans": [[1, 2]]}):
                 output = {"answer": "[C1]", "citations": [{"evidence_id": "E1", **invalid}]}
                 _, (rejected,) = validated_answer(json.dumps(output), evidence, "default")
                 self.assertEqual((rejected["status"], rejected["link"]), ("unsupported", None))
@@ -154,9 +157,78 @@ class DocumentToolsTests(unittest.TestCase):
         with self.assertRaises(RetrievalError):
             self.tools.chunks([row])
 
+    def test_image_encodings_are_excluded_before_tokenizing_and_citations_restore_source_spans(self):
+        metadata = {"document_id": "private-doc", "version_id": "private-version", "title": "manual"}
+        payload = "QUJD" * 300
+        canonical = (
+            "# Parts\n\n<!-- page: 2 -->\n\n正文。\n\n"
+            f"![Image](data:image/png;base64,{payload})\n\n"
+            f'![遥控器](data:image/jpeg;base64,{payload} "图 1")\n\n'
+            "图注：显示屏。\n\n![外部示意图](https://example.com/image.png)\n"
+        )
+        self.md.write_text(canonical)
+
+        def encode(text):
+            self.assertNotIn("base64", text)
+            self.assertNotIn("QUJD", text)
+            return list(text)
+
+        for strategy in ("sentence", "markdown_then_sentence"):
+            config = {"index_config_id": "test", "chunk_size": 256, "chunk_overlap": 0,
+                      "chunking_strategy": strategy}
+            node, = build_chunks(canonical, metadata, config, encode)
+            plain_node, = build_chunks(IndexText.from_markdown(canonical).text, metadata, config, encode)
+            self.assertNotEqual(node.id_, plain_node.id_)
+            self.assertNotIn("![Image]", node.text)
+            for literal in ("正文。", "遥控器", "图 1", "图注：显示屏。", "https://example.com/image.png"):
+                self.assertIn(literal, node.text)
+            self.assertNotIn("raw_body", node.metadata)
+            source = "".join(canonical[a:b] for a, b in node.metadata["source_spans"])
+            self.assertNotIn("base64", source)
+            row = node.metadata | {"content": node.text, "node_id": node.id_}
+            _, evidence = self.tools.chunks([row])
+            for invalid in (None, [], [[0, 1]], [[row["start_offset"], 1.5]], [[0, 10], [9, 20]]):
+                with self.assertRaises(RetrievalError):
+                    self.tools.chunks([row | {"source_spans": invalid}])
+            _, (citation,) = validated_answer("[E1]", evidence, "default")
+            self.assertEqual(citation["source_spans"], node.metadata["source_spans"])
+            self.assertEqual((citation["status"], citation["page_start"]), ("verified", 2))
+            self.assertEqual(citation["quoted_text"], source.replace("<!-- page: 2 -->", "").strip())
+            forgery = {"answer": "[C1]", "citations": [{"evidence_id": "E1", "quoted_text": payload}]}
+            self.assertEqual(validated_answer(json.dumps(forgery), evidence, "default")[1][0]["status"], "unsupported")
+
+    def test_image_projection_maps_adjacent_and_boundary_cuts(self):
+        first = "![Image](data:image/png;base64,AAAA\nAAAA)"
+        second = "![](data:image/svg+xml,%3Csvg%2F%3E)"
+        canonical = first + "甲" + first + second + "乙" + second
+        projection = IndexText.from_markdown(canonical)
+        self.assertEqual(projection.text, "甲乙")
+        for start, end in [(0, 1), (1, 2), (0, 2)]:
+            ranges = projection.source_ranges(start, end)
+            self.assertEqual("".join(canonical[a:b] for a, b in ranges), projection.text[start:end])
+        with self.assertRaisesRegex(IngestionError, "no chunks"):
+            build_chunks(first, {"title": "file", "document_id": "doc", "version_id": "v"},
+                         {"index_config_id": "test", "chunk_size": 128, "chunk_overlap": 0}, list)
+
+    def test_chunked_table_rows_recover_the_header_and_exact_source_rows(self):
+        header = "| Part | Description |\n| --- | --- |"
+        rows = [f"| {n} | {'text ' * 9}|" for n in range(5)]
+        canonical = "<!-- page: 5 -->\n\n" + header + "\n" + "\n".join(rows)
+        self.md.write_text(canonical)
+        config = {"index_config_id": "test", "chunk_size": 128, "chunk_overlap": 0}
+        metadata = {"document_id": "private-doc", "version_id": "private-version", "title": "manual"}
+        nodes = build_chunks(canonical, metadata, config, list)
+        repeated = [n for n in nodes if n.metadata.get("source_spans")]
+        self.assertTrue(repeated)
+        for node in repeated:
+            _, evidence = self.tools.chunks([node.metadata | {"content": node.text}])
+            _, (citation,) = validated_answer("[E1]", evidence, "default")
+            self.assertEqual(citation["page_start"], 5)
+            self.assertEqual(citation["quoted_text"], "".join(canonical[a:b] for a, b in citation["source_spans"]))
+            self.assertTrue(citation["quoted_text"].startswith(header))
+
     def test_unanchored_table_keeps_original_evidence(self):
-        table = "| Item | Value |\n| --- | --- |\n" + "\n".join(
-            f"| Row {i} | {'content ' * 8} |" for i in range(4))
+        table = "| Item | Value |\n| --- | --- |\n| Row | " + "content " * 48 + "|"
         config = {"index_config_id": "test", "chunk_size": 128, "chunk_overlap": 0}
         metadata = {"document_id": "private-doc", "version_id": "private-version", "title": "manual"}
         nodes = build_chunks(table, metadata, config, list)

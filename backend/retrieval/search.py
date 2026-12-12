@@ -27,6 +27,7 @@ def result(point, scope, eligible):
         raise RetrievalError("The index returned a point outside this run's scope.")
     return {key: meta.get(key) for key in ("document_id", "version_id", "heading_path", "start_offset", "end_offset",
                                            "page_start", "page_end")} | {
+        **({"source_spans": meta["source_spans"]} if "source_spans" in meta else {}),
         **({"raw_body": meta["raw_body"]} if meta.get("start_offset") is None and "raw_body" in meta else {}),
         "node_id": node.id_, "content": node.text, "score": getattr(point, "score", None),
     }

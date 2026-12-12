@@ -7,6 +7,7 @@ from llama_index.core import Document
 from llama_index.core.node_parser import MarkdownNodeParser, SentenceSplitter
 from llama_index.core.schema import NodeRelationship, TextNode
 
+from backend.ingestion.image_text import IndexText
 from backend.ingestion.jobs import IngestionError
 from backend.ingestion.readers import headings
 from backend.ingestion.reader_tables import table_spans
@@ -26,16 +27,16 @@ def tokenizer(model, revision):
 def _table_chunks(lines, splitter, count, budget):
     header = "\n".join(lines[:2])
     rows = []
-    for row in lines[2:]:
+    for row_index, row in enumerate(lines[2:], 2):
         if count(header + "\n" + row) <= budget:
             if rows and count("\n".join([header, *rows, row])) > budget:
-                yield "\n".join([header, *rows])
+                yield "\n".join([header, *rows]), row_index - len(rows)
                 rows.clear()
             rows.append(row)
             continue
 
         if rows:
-            yield "\n".join([header, *rows])
+            yield "\n".join([header, *rows]), row_index - len(rows)
             rows.clear()
         cells = re.split(r"(?<!\\)\|", row.strip().removeprefix("|").removesuffix("|"))
         label, *values = cells
@@ -55,49 +56,61 @@ def _table_chunks(lines, splitter, count, budget):
                 fragment = header + "\n| " + " | ".join([label.strip(), *empty]) + " |"
                 if count(fragment) > budget:
                     raise IngestionError("A labelled table fragment exceeds the chunk size.")
-                yield fragment
+                yield fragment, None
     if rows:
-        yield "\n".join([header, *rows])
+        yield "\n".join([header, *rows]), len(lines) - len(rows)
 
 
-def _split_section(text, sentence, encode, size):
-    if len(encode(text)) <= size:
-        yield text
+def _split_section(text, sentence, encode, size, by_sentence):
+    if not by_sentence and len(encode(text)) <= size:
+        yield text, []
         return
-    spans = table_spans(text)
+    spans = [] if by_sentence else table_spans(text)
     if not spans:
-        yield from sentence.split_text(text)
+        yield from ((part, []) for part in sentence.split_text(text))
         return
     lines = text.splitlines()
+    positions = list(accumulate(map(len, text.splitlines(keepends=True)), initial=0))
     start = 0
     for begin, end in spans:
         prose = "\n".join(lines[start:begin]).strip()
         if prose:
-            yield from sentence.split_text(prose)
+            yield from ((part, []) for part in sentence.split_text(prose))
         table = "\n".join(lines[begin:end])
         if len(encode(table)) <= size:
-            yield table
+            yield table, []
         else:
-            yield from _table_chunks(lines[begin:end], encode, lambda value: len(encode(value)), size)
+            for fragment, first_row in _table_chunks(lines[begin:end], encode, lambda value: len(encode(value)), size):
+                ranges = []
+                if first_row is not None:
+                    header, after_header = positions[begin], positions[begin + 2]
+                    rows = positions[begin + first_row]
+                    stop = rows + len(fragment) - (after_header - header)
+                    ranges = [(header, stop)] if rows == after_header else [(header, after_header), (rows, stop)]
+                yield fragment, ranges
         start = end
     prose = "\n".join(lines[start:]).strip()
     if prose:
-        yield from sentence.split_text(prose)
+        yield from ((part, []) for part in sentence.split_text(prose))
 
 
-def _provenance(canonical, piece, lower_bound, upper_bound):
-    start = canonical.find(piece, lower_bound, upper_bound)
-    if start < 0 or canonical.find(piece, start + 1, upper_bound) >= 0:
-        return None, None, None, None
-    end = start + len(piece)
-    pages = [int(match.group(1)) for match in PAGE.finditer(canonical[:start])]
-    inner = [int(match.group(1)) for match in PAGE.finditer(piece)]
-    continuation = [int(match.group(1)) for match in CONTINUATION.finditer(piece)]
-    preceding = [] if PAGE.match(piece) else pages[-1:]
-    known = preceding + inner + continuation
-    page_start = min(known) if known else None
-    page_end = max(known) if known else None
-    return start, end, page_start, page_end
+def _unique_range(text, piece, lower_bound, upper_bound):
+    start = text.find(piece, lower_bound, upper_bound)
+    if start < 0 or text.find(piece, start + 1, upper_bound) >= 0:
+        return []
+    return [(start, start + len(piece))]
+
+
+def _page_range(text, ranges):
+    pages = []
+    for start, end in ranges:
+        piece = text[start:end]
+        if not PAGE.match(piece):
+            preceding = PAGE.findall(text, 0, start)
+            pages.extend(map(int, preceding[-1:]))
+        pages.extend(map(int, PAGE.findall(piece)))
+        pages.extend(map(int, CONTINUATION.findall(piece)))
+    return min(pages, default=None), max(pages, default=None)
 
 
 def chunk_prefix(title, path):
@@ -105,22 +118,24 @@ def chunk_prefix(title, path):
 
 
 def build_chunks(canonical, metadata, config, encode):
-    _, separator, body = canonical[4:].partition("\n---\n") if canonical.startswith("---\n") else ("", "", "")
-    body = body if separator else canonical
+    projection = IndexText.from_markdown(canonical)
+    index_text = projection.text
+    _, separator, body = index_text[4:].partition("\n---\n") if index_text.startswith("---\n") else ("", "", "")
+    body = body if separator else index_text
     source = Document(id_=metadata["document_id"], text=body)
     size = config["chunk_size"]
     by_sentence = config.get("chunking_strategy") == "sentence"
     if by_sentence:
         sections = [(body, [])]
-        headings_by_line = parse_markdown_sections(canonical, metadata["version_id"])
+        headings_by_line = parse_markdown_sections(index_text, metadata["version_id"])
     else:
         sections = list(markdown_sections(source))
     nodes = []
-    cursor = len(canonical) - len(body)
+    cursor = len(index_text) - len(body)
     prefix = partial(chunk_prefix, metadata["title"])
 
     for text, path in sections:
-        start = canonical.find(text, cursor)
+        start = index_text.find(text, cursor)
         end = start + len(text) if start >= 0 else 0
         if end:
             cursor = end
@@ -130,13 +145,17 @@ def build_chunks(canonical, metadata, config, encode):
         if available <= config["chunk_overlap"]:
             raise IngestionError("The document title and headings leave insufficient chunk space.")
         sentence = SentenceSplitter(chunk_size=available, chunk_overlap=config["chunk_overlap"], tokenizer=encode)
-        pieces = sentence.split_text(text) if by_sentence else _split_section(text, sentence, encode, available)
-        for piece in pieces:
+        pieces = _split_section(text, sentence, encode, available, by_sentence)
+        for piece, table_ranges in pieces:
             if len(encode(piece)) > size:
                 raise IngestionError("A chunk exceeds the index token limit.")
-            offset, stop, page_start, page_end = _provenance(canonical, piece, max(start, 0), end)
+            ranges = [(start + left, start + right) for left, right in table_ranges] if start >= 0 else []
+            if not ranges or "".join(index_text[a:b] for a, b in ranges) != piece:
+                ranges = _unique_range(index_text, piece, max(start, 0), end)
+            offset = ranges[0][0] if ranges else None
+            page_start, page_end = _page_range(index_text, ranges)
             if by_sentence:
-                line = canonical.count("\n", 0, offset) if offset is not None else -1
+                line = index_text.count("\n", 0, offset) if offset is not None else -1
                 path = next((section.heading_path for section in reversed(headings_by_line)
                              if section.start_line <= line < section.end_line), [])
             visible_body = CONTINUATION.sub("", PAGE.sub("", piece)).strip()
@@ -146,11 +165,18 @@ def build_chunks(canonical, metadata, config, encode):
             if len(encode(indexed)) > size:
                 raise IngestionError("The prefixed chunk exceeds the configured token limit.")
             index = len(nodes)
-            node_id = str(uuid5(NAMESPACE_URL, f'{config["index_config_id"]}/{metadata["version_id"]}/{index}'))
+            identity = f'{config["index_config_id"]}/{metadata["version_id"]}/{index}'
+            if projection.cuts:
+                # Old citations must not resolve to a different passage at the same ordinal.
+                identity += "/omit-image-data-v1"
+            node_id = str(uuid5(NAMESPACE_URL, identity))
+            spans = [span for left, right in ranges for span in projection.source_ranges(left, right)]
+            offset, stop = (spans[0][0], spans[-1][1]) if spans else (None, None)
             nodes.append(TextNode(
                 id_=node_id, text=indexed,
                 metadata=metadata | {
                     **({"raw_body": piece} if offset is None else {}),
+                    **({"source_spans": spans} if len(spans) > 1 else {}),
                     "heading_path": path, "chunk_index": index,
                     "start_offset": offset, "end_offset": stop, "page_start": page_start, "page_end": page_end,
                     "index_config_id": config["index_config_id"], "previous_node_id": None, "next_node_id": None,
@@ -186,8 +212,8 @@ def table_header_warnings(canonical, nodes):
     positions = list(accumulate(map(len, lines), initial=0))
     warnings = []
     for start, end in table_spans(canonical):
-        header = lines[start].strip()
-        rows = [line.strip() for line in lines[start + 2:end]]
+        header = IndexText.from_markdown(lines[start].strip()).text
+        rows = [IndexText.from_markdown(line.strip()).text for line in lines[start + 2:end]]
         if not rows:
             continue
         for node in nodes:

@@ -60,6 +60,8 @@ def validated_answer(raw, evidence, kb_id, gap=None):
             "document_id", "version_id", "node_id", "section_id", "heading_path", "page_start", "page_end",
             "start_line", "end_line", "start_offset", "end_offset",
         )}
+        if "source_spans" in actual or "source_spans" in item:
+            fields["source_spans"] = actual.get("source_spans")
         if any(key in item and item[key] != value for key, value in fields.items()):
             continue
         query = urlencode({"kb_id": kb_id, "version_id": fields["version_id"]})

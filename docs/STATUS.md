@@ -942,3 +942,23 @@ The workspace has a persistent English / 简体中文 selector, separate convers
 The original FAQ snapshot and parsed Markdown were present after the first import failed at the chunking stage (07:50:49 UTC). The worker recorded a generic ingestion error. The precise exception from that attempt is unknown. A read-only replay produced 25 chunks from the same Markdown with the pinned, locally cached tokenizer. A separate replay with network access confirmed that tokenizer initialization issued Hugging Face Hub metadata requests despite the cached revision.
 
 The provisioned preview was restarted with `HF_HUB_OFFLINE=1` and the existing FastEmbed cache. Retrying the original job through the API completed at 07:53:30 UTC. The frontend proxy returned the active `matrice-400/faq · v1` version and 25 chunks. A hybrid search restricted to that version returned three hits.
+
+## Document-centric image indexing, 2026-12-12
+
+The Matrice 400 Quick Start Guide contained 53 embedded PNGs in the parsed Markdown.
+Their base64 data entered the tokenizer and produced 1,891 chunks for an eight-page
+PDF. The updated chunk builder removes inline image encodings before it counts
+tokens. Ingestion, index rebuilds and the Retrieval Lab use the same builder.
+
+**Decisions made**
+
+- Preserve the original file, canonical Markdown and parser page markers. Map
+  retained text back to canonical character ranges. A repeated table header
+  and its data rows can each have their own range. Only fragments that cannot
+  be recovered from the source still use a stored body.
+- Use fresh node IDs when an index rebuild removes embedded image data. A saved
+  citation can continue showing its validated quote if its old node is gone.
+- Verify the replacement in a separate Qdrant collection before changing the
+  active version's points. For the guide, all 48 replacement chunks cover the
+  retained source text and all 48 citations validate against the original
+  Markdown. Ten table chunks use separate header and data ranges.

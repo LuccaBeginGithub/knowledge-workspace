@@ -59,7 +59,7 @@ Set `WORKSPACE_BACKEND_URL` in the Next.js server environment to change the Fast
 
 ## Sparse index compatibility
 
-`qdrant.sparse_preprocessing` selects `han_bigrams_dotted_firmware` version 1. Both BM25 callbacks use the shared preprocessor in `backend/retrieval/sparse.py`. It emits overlapping Han bigrams and replaces the dots in recognized firmware identifiers with underscores before BM25 tokenization. Source files, Markdown, chunks, payload metadata and dense embedding inputs keep their original text.
+`qdrant.sparse_preprocessing` selects `han_bigrams_dotted_firmware` version 1. Both BM25 callbacks use the shared preprocessor in `backend/retrieval/sparse.py`. It emits overlapping Han bigrams and replaces the dots in recognized firmware identifiers with underscores before BM25 tokenization. Dense embedding and the sparse callback receive the same contextualized chunk with inline image data omitted. BM25 normalization applies only within the sparse encoder.
 
 `index_configs.sparse_preprocessing` records the policy used to build each collection. Sparse queries must select that stored policy for the target index. When the configured policy differs from the active index, startup queues a rebuild from stored Markdown. A new policy version needs an encoder implementation and regression fixtures. The rebuild uses a separate physical collection and publishes the `dji_production` alias after validation. A failed rebuild retains the current index.
 
