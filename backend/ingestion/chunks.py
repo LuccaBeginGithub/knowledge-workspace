@@ -147,7 +147,8 @@ def build_chunks(canonical, metadata, config, encode):
             nodes.append(TextNode(
                 id_=node_id, text=indexed,
                 metadata=metadata | {
-                    "raw_body": piece, "heading_path": path, "chunk_index": index,
+                    **({"raw_body": piece} if offset is None else {}),
+                    "heading_path": path, "chunk_index": index,
                     "start_offset": offset, "end_offset": stop, "page_start": page_start, "page_end": page_end,
                     "index_config_id": config["index_config_id"], "previous_node_id": None, "next_node_id": None,
                 },

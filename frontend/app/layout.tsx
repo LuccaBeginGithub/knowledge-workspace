@@ -1,19 +1,27 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Navigation } from "../components/navigation";
+import { cookies } from "next/headers";
+import { LanguageProvider } from "../lib/language";
 import "./globals.css";
 
-export const metadata: Metadata = {
-  title: "Knowledge Workspace",
-  description: "A local workspace for your sources and Copilot.",
-};
+async function selectedLanguage() {
+  return (await cookies()).get("workspace-language")?.value === "zh" ? "zh" : "en";
+}
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: await selectedLanguage() === "zh" ? "知识工作区" : "Knowledge Workspace" };
+}
+
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const language = await selectedLanguage();
   return (
-    <html lang="en">
+    <html lang={language === "zh" ? "zh-CN" : "en"}>
       <body>
-        <Navigation />
-        {children}
+        <LanguageProvider initial={language}>
+          <Navigation />
+          {children}
+        </LanguageProvider>
       </body>
     </html>
   );

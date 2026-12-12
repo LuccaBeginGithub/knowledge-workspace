@@ -1,5 +1,7 @@
 "use client";
 
+import { useLanguage } from "../lib/language";
+
 import { CopilotKitProvider, useAgent, useCopilotKit } from "@copilotkit/react-core/v2";
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { agentId } from "../lib/runtime";
@@ -37,11 +39,12 @@ function verified(citation: Citation | undefined): citation is Citation & {link:
 function Answer({ content, citations, onCitation }: {
   content: string; citations?: Citation[]; onCitation: Props["onCitation"];
 }) {
+  const { t } = useLanguage();
   return <div className="assistant-message"><p>{content.split(/(\[[CE]\d+\]|【[CE]\d+】)/).map((part, index) => {
     if (index % 2 === 0 || !citations) return <Fragment key={index}>{part}</Fragment>;
     const citation = citations.find(item => item.citation_id === part.slice(1, -1));
-    if (!verified(citation)) return <span key={index} className="citation-unsupported" title="Unsupported citation">
-      {part}<span className="citation-warning"> Unsupported citation</span>
+    if (!verified(citation)) return <span key={index} className="citation-unsupported" title={t("Unsupported citation")}>
+      {part}<span className="citation-warning"> {t("Unsupported citation")}</span>
     </span>;
     return <a key={index} className="citation" href={citation.link} onClick={event => {
       event.preventDefault();
@@ -50,7 +53,7 @@ function Answer({ content, citations, onCitation }: {
   })}</p>
   {citations?.filter(citation => verified(citation) && citation.page_start && citation.section_id).map(citation =>
     <button type="button" className="text-action" key={citation.citation_id} onClick={() => onCitation(citation, true)}>
-      Open cited section [{citation.citation_id}]
+      {t("Open cited section")} [{citation.citation_id}]
     </button>)}</div>;
 }
 
@@ -85,6 +88,7 @@ function restoredTurns(history: Saved[]) {
 function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, onThread }: Props & {
   thread: string; restore: boolean; onThread: (id: string) => void;
 }) {
+  const { t } = useLanguage();
   const { agent, isReady } = useAgent({ agentId: `workspace-${thread}`, runtimeAgentId: agentId, threadId: thread });
   const { copilotkit } = useCopilotKit();
   const list = useResource<Conversation[]>(apiUrl("conversations"));
@@ -103,6 +107,7 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
   const [failures, setFailures] = useState<Record<string, ActivityReference[]>>({});
   const log = useRef<HTMLDivElement>(null);
   const activeRun = useRef("");
+  const composing = useRef(false);
 
   useEffect(() => {
     if (!isReady) return;
@@ -223,22 +228,22 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
 
   return <>
     <div className="conversation-toolbar">
-      <label className="sr-only" htmlFor="conversation-picker">Conversation</label>
+      <label className="sr-only" htmlFor="conversation-picker">{t("Conversation")}</label>
       <select id="conversation-picker" value={thread} disabled={running || load.pending || !isReady}
         onChange={event => onThread(event.target.value)}>
-        {!list.data?.some(chat => chat.thread_id === thread) && <option value={thread}>New conversation</option>}
-        {list.data?.map(chat => <option value={chat.thread_id} key={chat.thread_id}>{chat.title ?? "Untitled conversation"}</option>)}
+        {!list.data?.some(chat => chat.thread_id === thread) && <option value={thread}>{t("New conversation")}</option>}
+        {list.data?.map(chat => <option value={chat.thread_id} key={chat.thread_id}>{chat.title ?? t("Untitled conversation")}</option>)}
       </select>
-      <Button size="sm" variant="outline" disabled={running || load.pending || !isReady} onClick={() => onThread("")}>New chat</Button>
+      <Button size="sm" disabled={running || load.pending || !isReady} onClick={() => onThread("")}><span aria-hidden="true">＋</span> {t("New Chat")}</Button>
     </div>
-    <div ref={log} className="chat-content" role="log" aria-label="Copilot conversation">
-      {load.pending && <p role="status">Loading conversation…</p>}
+    <div ref={log} className="chat-content" role="log" aria-label={t("Copilot conversation")}>
+      {load.pending && <p role="status">{t("Loading conversation…")}</p>}
       {load.error && <ReadError message={load.error} retry={() => void openThread(load.id)} />}
       {model && list.error && <ReadError message={list.error} retry={list.reload} />}
-      {(models.loading || (model && !isReady)) && <p role="status">Connecting to Copilot…</p>}
-      {models.data?.length === 0 && <p>Chat is disabled. Set a model and key in the backend’s .env file.</p>}
+      {(models.loading || (model && !isReady)) && <p role="status">{t("Connecting to Copilot…")}</p>}
+      {models.data?.length === 0 && <p>{t("Chat is disabled. Set a model and key in the backend’s .env file.")}</p>}
       {models.error && <ReadError message={models.error} retry={models.reload} />}
-      {ready && messages.length === 0 && <p className="muted">Ask a question about your documents.</p>}
+      {ready && messages.length === 0 && <p className="muted">{t("Ask a question about your documents.")}</p>}
       {messages.map(message => {
         if (message.role !== "user" && message.role !== "assistant") return null;
         const content = typeof message.content === "string" ? message.content
@@ -247,7 +252,7 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
         if (message.role === "user") return <div key={message.id}>
           <p className="user-message">{content}</p>
           {failures[message.id]?.map(reference => <div className="failed-turn" key={reference.messageId}>
-            <p className="chat-error">Agent run failed.</p>
+            <p className="chat-error">{t("Agent run failed.")}</p>
             <AgentActivity reference={reference} thread={thread} />
           </div>)}
         </div>;
@@ -258,20 +263,28 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
         </div>;
       })}
       {running && <div>
-        <p role="status">Copilot is responding…</p>
+        <p role="status">{t("Copilot is responding…")}</p>
         {Object.keys(activity).length > 0 && <details className="agent-activity">
-          <summary>Agent activity</summary>
+          <summary>{t("Agent activity")}</summary>
           <ActivitySummaries items={Object.values(activity)} />
         </details>}
       </div>}
       {error && <ReadError message={error} retry={retryQuestion && !running ? () => void run(retryQuestion, true) : undefined} />}
     </div>
     <form className="composer" onSubmit={send}>
-      <label htmlFor="chat-input" className="sr-only">Message Copilot</label>
+      <label htmlFor="chat-input" className="sr-only">{t("Message Copilot")}</label>
       <textarea id="chat-input" value={input} onChange={event => setInput(event.target.value)}
-        rows={2} placeholder="Message Copilot" disabled={!ready || running} />
+        onCompositionStart={() => { composing.current = true; }}
+        onCompositionEnd={() => { composing.current = false; }}
+        onKeyDown={event => {
+          if (event.key !== "Enter" || event.shiftKey || composing.current ||
+              event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          event.preventDefault();
+          if (!event.repeat) event.currentTarget.form?.requestSubmit();
+        }}
+        rows={2} placeholder={t("Message Copilot")} disabled={!ready || running} />
       <div className="composer-actions">
-        <label className="field">Model
+        <label className="field">{t("Model")}
           <select value={model ?? ""} disabled={!model || running} onChange={event => {
             setPreference(event.target.value);
             localStorage.setItem(savedModelKey, event.target.value);
@@ -280,13 +293,14 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
             {models.data?.map(id => <option key={id} value={id}>{id}</option>)}
           </select>
         </label>
-        <Button type="submit" disabled={!ready || running || !input.trim()}>Send</Button>
+        <Button type="submit" disabled={!ready || running || !input.trim()}>{t("Send")}</Button>
       </div>
     </form>
   </>;
 }
 
 export function Copilot(props: Props) {
+  const { t } = useLanguage();
   const [session, setSession] = useState<{ id: string; restore: boolean }>();
   useEffect(() => {
     const saved = localStorage.getItem(savedThreadKey);
@@ -297,7 +311,7 @@ export function Copilot(props: Props) {
     else localStorage.removeItem(savedThreadKey);
     setSession({ id: id || crypto.randomUUID(), restore: Boolean(id) });
   }
-  if (!session) return <p className="source-empty" role="status">Loading conversation…</p>;
+  if (!session) return <p className="source-empty" role="status">{t("Loading conversation…")}</p>;
   return <CopilotKitProvider runtimeUrl="/api/copilotkit" showDevConsole={false}>
     <Chat {...props} key={session.id} thread={session.id} restore={session.restore} onThread={switchThread} />
   </CopilotKitProvider>;

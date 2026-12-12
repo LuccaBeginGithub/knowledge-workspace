@@ -166,7 +166,9 @@ def list_documents(request: Request, kb_id: KB = "default"):
     with connect(request.app.state.database, rows=True) as connection:
         ensure_kb(connection, kb_id)
         rows = connection.execute(
-            "SELECT d.*,v.version AS active_version FROM documents d LEFT JOIN document_versions v "
+            "SELECT d.*,v.version AS active_version, "
+            "(SELECT filename FROM document_versions WHERE document_id=d.document_id ORDER BY created_at,rowid LIMIT 1) "
+            "AS original_filename FROM documents d LEFT JOIN document_versions v "
             "ON v.version_id=d.active_version_id WHERE d.kb_id=? ORDER BY d.created_at,d.document_id", (kb_id,),
         ).fetchall()
     return [dict(row) for row in rows]

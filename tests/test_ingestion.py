@@ -189,7 +189,8 @@ class IngestionTests(unittest.TestCase):
         self.assertEqual(result["state"], "Ready", result)
         self.assertNotEqual(result["result"]["index_config_id"], active)
         chunks = self.client.get(f"/documents/{version['document_id']}/chunks").json()
-        self.assertEqual(chunks[0]["raw_body"], "# M4T\n\nKnown fact.")
+        self.assertNotIn("raw_body", chunks[0])
+        self.assertTrue(chunks[0]["text"].endswith("# M4T\n\nKnown fact."))
 
     def test_challenge_failure_and_retry_limit(self):
         challenge = b"<html><head><title>Just a moment</title></head><body></body></html>"
@@ -318,9 +319,9 @@ class IngestionHelperTests(unittest.TestCase):
         native = SentenceSplitter(chunk_size=128, chunk_overlap=0, tokenizer=list).split_text(table)
         self.assertTrue(any("entry" in chunk and header not in chunk for chunk in native))
         nodes = build_chunks("# Title\n\n" + table, metadata, config, list)
-        tables = [node for node in nodes if node.metadata["raw_body"].startswith("|")]
+        tables = [node for node in nodes if node.text.split("\n\n", 1)[1].startswith("|")]
         self.assertGreater(len(tables), 1)
-        self.assertTrue(all(node.metadata["raw_body"].startswith(header) and len(node.text) <= 128 for node in tables))
+        self.assertTrue(all(node.text.split("\n\n", 1)[1].startswith(header) and len(node.text) <= 128 for node in tables))
         self.assertTrue(all(node.metadata["heading_path"] == ["Title"] for node in tables))
         for index, node in enumerate(nodes):
             expected = nodes[index + 1].id_ if index < len(nodes) - 1 else None
@@ -330,4 +331,4 @@ class IngestionHelperTests(unittest.TestCase):
         oversize = header + "\n| Root cause | " + "very long workaround " * 20 + "|"
         fragments = build_chunks(oversize, metadata, config, list)
         self.assertGreater(len(fragments), 1)
-        self.assertTrue(all(node.metadata["raw_body"].startswith(header) and "Root cause" in node.text for node in fragments))
+        self.assertTrue(all(node.text.split("\n\n", 1)[1].startswith(header) and "Root cause" in node.text for node in fragments))

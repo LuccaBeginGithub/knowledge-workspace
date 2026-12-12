@@ -1,14 +1,39 @@
 "use client";
 
+import { useLanguage } from "../lib/language";
+
 import { useCallback, useState } from "react";
-import { apiUrl, documentUrl, useJobs, useResource, type Citation, type Source, type Target } from "../lib/workspace";
+import { apiUrl, documentUrl, useJobs, useResource, type Version, type Citation, type Source, type Target } from "../lib/workspace";
 import { Copilot } from "./copilot";
 import { Sources } from "./sources";
 import { Viewer } from "./viewer";
 import { Button } from "./ui/button";
 import { Dialog, ReadError } from "./workspace-controls";
 
+function CitationExcerpt({ citation, source, close }: { citation: Citation; source?: Source; close: () => void }) {
+  const { t } = useLanguage();
+  const doc = citation.document_id!;
+  const version = citation.version_id!;
+  const versions = useResource<Version[]>(citation.version_label ? null : documentUrl(doc, "versions"));
+  const chunks = useResource<{id: string; text: string}[]>(citation.node_id && !citation.chunk_text
+    ? documentUrl(doc, "chunks", version) : null);
+  const title = citation.document_title ?? source?.name;
+  const label = citation.version_label ?? versions.data?.find(item => item.version_id === version)?.version;
+  const text = citation.chunk_text ?? chunks.data?.find(item => item.id === citation.node_id)?.text;
+  return <Dialog title={t("Citation excerpt")} onClose={close}>
+    <p className="muted">{[title, label].filter(Boolean).join(" · ")}</p>
+    {chunks.loading ? <p role="status">{t("Loading chunk…")}</p> : <>
+      {citation.node_id && !text && <p className="muted">{t("Original chunk unavailable. Showing the saved quotation.")}</p>}
+      <pre className="quote">{text ?? citation.quoted_text}</pre>
+    </>}
+    {chunks.error && <ReadError message={chunks.error} retry={chunks.reload} />}
+    {versions.error && <ReadError message={versions.error} retry={versions.reload} />}
+    <Button variant="outline" onClick={close}>{t("Close")}</Button>
+  </Dialog>;
+}
+
 export function Workspace() {
+  const { t } = useLanguage();
   const feed = useJobs();
   const jobs = feed.jobs ?? [];
   const revision = jobs.filter(job => job.state === "Ready").map(job => job.job_id).sort().join(",");
@@ -55,11 +80,11 @@ export function Workspace() {
     ...target, version_id: activeVersion, page: target.tab === "Original"
       ? (target.page ?? (source?.source_type === "pdf" ? 1 : null)) : null,
   } : null;
-  return <main className="workspace" aria-label="Workspace">
+  return <main className="workspace" aria-label={t("Workspace")}>
     <section className="pane sources" aria-labelledby="sources-title">
-      <header className="pane-header"><h1 id="sources-title">Sources</h1>
+      <header className="pane-header"><h1 id="sources-title">{t("Sources")}</h1>
         <span className="pane-count">{sources.data?.length ?? 0}</span></header>
-      {sources.loading && <p className="source-empty" role="status">Loading sources…</p>}
+      {sources.loading && <p className="source-empty" role="status">{t("Loading sources…")}</p>}
       {sources.error && <div className="source-empty"><ReadError message={sources.error} retry={sources.reload} /></div>}
       {sources.data && feed.error && <div className="source-empty"><ReadError message={feed.error} retry={feed.reload} /></div>}
       {sources.data && <Sources sources={sources.data} selected={target?.document_id ?? null} jobs={jobs}
@@ -67,13 +92,10 @@ export function Workspace() {
     </section>
     <Viewer target={target} source={source} revision={revision} onTarget={navigate} onSelection={setSelectedText} />
     <section className="pane copilot" aria-labelledby="copilot-title">
-      <header className="pane-header"><h2 id="copilot-title">Copilot</h2></header>
+      <header className="pane-header"><h2 id="copilot-title">{t("Copilot")}</h2></header>
       <Copilot target={context} selectedText={selectedText} onNavigate={navigate} onCitation={cite} />
     </section>
-    {quotation && <Dialog title="Citation excerpt" onClose={() => setQuotation(null)}>
-      <p className="muted">Document {quotation.document_id} · Version {quotation.version_id}</p>
-      <pre className="quote">{quotation.quoted_text}</pre>
-      <Button variant="outline" onClick={() => setQuotation(null)}>Close</Button>
-    </Dialog>}
+    {quotation && <CitationExcerpt citation={quotation} source={sources.data?.find(doc => doc.document_id === quotation.document_id)}
+      close={() => setQuotation(null)} />}
   </main>;
 }

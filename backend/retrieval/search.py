@@ -25,8 +25,9 @@ def result(point, scope, eligible):
     if (version is None or meta.get("document_id") != version["document_id"]
             or meta.get("kb_id") != scope.kb_id or meta.get("index_config_id") != scope.index["index_config_id"]):
         raise RetrievalError("The index returned a point outside this run's scope.")
-    return {key: meta.get(key) for key in ("document_id", "version_id", "heading_path", "raw_body", "start_offset", "end_offset",
+    return {key: meta.get(key) for key in ("document_id", "version_id", "heading_path", "start_offset", "end_offset",
                                            "page_start", "page_end")} | {
+        **({"raw_body": meta["raw_body"]} if meta.get("start_offset") is None and "raw_body" in meta else {}),
         "node_id": node.id_, "content": node.text, "score": getattr(point, "score", None),
     }
 

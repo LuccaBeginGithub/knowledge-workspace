@@ -1,7 +1,9 @@
 "use client";
 
+import { useLanguage } from "../lib/language";
+
 import { useRef, useState, type FormEvent } from "react";
-import { api, apiUrl, errorText, isPending, postJson, readResponse, type Job, type Source } from "../lib/workspace";
+import { api, apiUrl, jobOperation, errorText, isPending, postJson, readResponse, type Job, type Source } from "../lib/workspace";
 import { Button } from "./ui/button";
 import { Dialog, ReadError } from "./workspace-controls";
 
@@ -22,6 +24,7 @@ type Props = {
 };
 
 export function Sources({ sources, selected, jobs, reloadJobs, onOpen }: Props) {
+  const { t, errorLabel } = useLanguage();
   const [mode, setMode] = useState<"file" | "url">("file");
   const [file, setFile] = useState<File | null>(null);
   const [url, setUrl] = useState("");
@@ -90,72 +93,86 @@ export function Sources({ sources, selected, jobs, reloadJobs, onOpen }: Props) 
 
 
   return <div className="pane-scroll source-body">
-    <div className="switcher" aria-label="Source format">
-      <button type="button" aria-pressed={mode === "file"} onClick={() => setUploadMode("file")}>Upload</button>
-      <button type="button" aria-pressed={mode === "url"} onClick={() => setUploadMode("url")}>URL</button>
-    </div>
-    <form className="stack source-form" onSubmit={submit}>
-      {target && <div className="inline-between notice"><strong>New version of {target.name}</strong>
-        <Button size="sm" variant="outline" type="button" onClick={() => setUploadMode("file")}>Cancel</Button></div>}
-      {mode === "file" ? <label className={over ? "dropzone is-over" : "dropzone"}
-        onDragOver={event => { event.preventDefault(); setOver(true); }}
-        onDragLeave={() => setOver(false)}
-        onDrop={event => { event.preventDefault(); setOver(false); setFile(event.dataTransfer.files[0] ?? null); }}>
-        <span className="drop-icon" aria-hidden="true">↑</span>
-        <span>{file?.name ?? "Drop a file or choose one"}</span>
-        <input ref={input} type="file" aria-label="Choose source file" onChange={event => setFile(event.target.files?.[0] ?? null)} />
-      </label> : <label className="field">Source URL<input type="url" value={url} onChange={event => setUrl(event.target.value)}
-        placeholder="https://…" required /></label>}
-      <label className="field version-field">Version<input value={version} onChange={event => setVersion(event.target.value)}
-        required pattern="v[1-9][0-9]*" placeholder="v2" /></label>
-      <Button type="submit" disabled={busy || !version || !(mode === "file" ? file : url.trim())}>
-        {target ? "Confirm new version" : mode === "file" ? "Upload source" : "Add URL"}
-      </Button>
-    </form>
-    {error && <ReadError message={error} />}
-    <div className="source-list stack">
-      {sources.length === 0 && <p className="muted">No sources yet.</p>}
-      {sources.map(source => <div key={source.document_id} className="source-row" data-selected={source.document_id === selected}>
-        <button className="source-name" type="button" onClick={() => onOpen(source.document_id)}
-          aria-current={source.document_id === selected ? "true" : undefined}>
-          <strong>{source.name}</strong><small>{source.source_type.toUpperCase()} · {source.active_version ?? "Pending"}</small>
-        </button>
-        <div className="source-actions">
-          {source.active_version_id && <button type="button" onClick={() => startVersion(source)}>New version</button>}
-          <button type="button" onClick={() => setDeleting(source)}>Delete</button>
-        </div>
-      </div>)}
-    </div>
-    {jobs.length > 0 && <section aria-label="Source jobs" className="stack jobs">
-      <h3>Jobs</h3>
+    <details className="current-sources" open>
+      <summary>{t("Current Sources")} ({sources.length})</summary>
+      <div className="source-list stack">
+        {!sources.length && <p className="muted">{t("No sources yet.")}</p>}
+        {sources.map(source => <article key={source.document_id} className="source-row" data-selected={source.document_id === selected}>
+          <div className="inline-between">
+            <button className="source-name" type="button" onClick={() => onOpen(source.document_id)}
+              aria-current={source.document_id === selected ? "true" : undefined}>{source.name}</button>
+            <details className="source-menu">
+              <summary aria-label={t("Source actions")}>⋯</summary>
+              <div className="source-actions">
+                {source.active_version_id && <button type="button" onClick={() => startVersion(source)}>{t("New version")}</button>}
+                <button type="button" onClick={() => setDeleting(source)}>{t("Delete")}</button>
+              </div>
+            </details>
+          </div>
+          <div className="source-origin">{source.canonical_url ? <>
+            {t("Source:")} <a href={source.canonical_url} title={source.canonical_url} target="_blank" rel="noreferrer">{source.canonical_url}</a>
+          </> : <>{t("File:")} <span title={source.original_filename ?? undefined}>{source.original_filename ?? "—"}</span></>}</div>
+          <p className="source-date">{t("Uploaded:")} <time dateTime={source.created_at}>{source.created_at.slice(0, 10)}</time></p>
+        </article>)}
+      </div>
+    </details>
+    <section className="stack upload-sources">
+      <h3>{t("Upload Sources")}</h3>
+      <div className="switcher" aria-label={t("Source format")}>
+        <button type="button" aria-pressed={mode === "file"} onClick={() => setUploadMode("file")}>{t("Upload")}</button>
+        <button type="button" aria-pressed={mode === "url"} onClick={() => setUploadMode("url")}>{t("URL")}</button>
+      </div>
+      <form className="stack source-form" onSubmit={submit}>
+        {target && <div className="inline-between notice"><strong>{t("New version of")} {target.name}</strong>
+          <Button size="sm" variant="outline" type="button" onClick={() => setUploadMode("file")}>{t("Cancel")}</Button></div>}
+        {mode === "file" ? <label className={over ? "dropzone is-over" : "dropzone"}
+          onDragOver={event => { event.preventDefault(); setOver(true); }}
+          onDragLeave={() => setOver(false)}
+          onDrop={event => { event.preventDefault(); setOver(false); setFile(event.dataTransfer.files[0] ?? null); }}>
+          <span className="drop-icon" aria-hidden="true">↑</span>
+          <span>{file?.name ?? t("Drop a file or choose one")}</span>
+          <input className="sr-only" ref={input} type="file" aria-label={t("Choose source file")} onChange={event => setFile(event.target.files?.[0] ?? null)} />
+        </label> : <label className="field">{t("Source URL")}<input type="url" value={url} onChange={event => setUrl(event.target.value)}
+          placeholder="https://…" required /></label>}
+        <label className="field version-field">{t("Version")}<input value={version} onChange={event => setVersion(event.target.value)}
+          required pattern="v[1-9][0-9]*" placeholder="v2" /></label>
+        <Button type="submit" disabled={busy || !version || !(mode === "file" ? file : url.trim())}>
+          {t(target ? "Confirm new version" : mode === "file" ? "Upload source" : "Add URL")}
+        </Button>
+      </form>
+      {error && <ReadError message={error} />}
+    </section>
+    <section aria-label={t("Upload Progress")} className="stack jobs">
+      <h3>{t("Upload Progress")}</h3>
+      {!jobs.length && <p className="muted">{t("No uploads yet.")}</p>}
       {jobs.map(job => {
         const existing = sources.find(source => source.document_id === job.result?.document_id);
         const source = sources.find(item => item.document_id === job.document_id);
         return <div className="job-row" key={job.job_id}>
-          <div className="inline-between"><span>{source?.name ?? ({ ingest: "Import", reindex: "Reindex", delete: "Delete" }[job.operation] ?? job.operation)}</span>
-            <strong>{job.state}</strong></div>
-          {isPending(job) && <progress aria-label="Job progress" max={100} value={job.progress || 0} />}
-          {job.error && <p className="error">{job.error}</p>}
+          <div className="inline-between"><span>{source?.name ?? t(jobOperation(job.operation))}</span>
+            <strong>{t(job.state)}</strong></div>
+          {isPending(job) && <progress aria-label={t("Job progress")} max={100} value={job.progress || 0} />}
+          {job.error && <p className="error">{errorLabel(job.error)}</p>}
           {job.state === "Failed" && <Button variant="outline" size="sm" disabled={busy} onClick={() =>
             void act(() => postJson(`jobs/${job.job_id}/retry`))}>
-            Retry job
+            {t("Retry job")}
           </Button>}
           {job.state === "Skipped" && job.result?.reason && <div className="stack">
-            <p>{duplicateMessages[job.result.reason]}</p>
-            {existing && <Button size="sm" variant="outline" onClick={() => onOpen(existing.document_id)}>Open existing</Button>}
+            <p>{t(duplicateMessages[job.result.reason])}</p>
+            {existing && <Button size="sm" variant="outline" onClick={() => onOpen(existing.document_id)}>{t("Open existing")}</Button>}
             {existing && job.result.requires_confirmation && <Button size="sm" variant="outline"
-              onClick={() => startVersion(existing, submitted.current.get(job.job_id))}>Upload as a new version</Button>}
+              onClick={() => startVersion(existing, submitted.current.get(job.job_id))}>{t("Upload as a new version")}</Button>}
           </div>}
         </div>;
       })}
-    </section>}
-    {deleting && <Dialog title="Delete source" onClose={() => setDeleting(null)}>
-      <p>Delete {deleting.name} and all its versions?</p>
-      <div className="dialog-actions"><Button variant="outline" onClick={() => setDeleting(null)}>Cancel</Button>
+    </section>
+    {deleting && <Dialog title={t("Delete source")} onClose={() => setDeleting(null)}>
+      <p>{t("Delete {name} and all its versions?", { name: deleting.name })}</p>
+      <div className="dialog-actions"><Button variant="outline" onClick={() => setDeleting(null)}>{t("Cancel")}</Button>
         <Button disabled={busy} onClick={() => void act(async () => {
           await fetch(apiUrl(`documents/${deleting.document_id}`, { confirmed: "true" }), { method: "DELETE" }).then(readResponse);
           setDeleting(null);
-        })}>Delete source</Button></div>
+        })}>{t("Delete source")}</Button></div>
       {error && <ReadError message={error} />}
     </Dialog>}
   </div>;

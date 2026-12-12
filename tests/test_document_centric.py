@@ -131,6 +131,11 @@ class DocumentToolsTests(unittest.TestCase):
         nodes = [dict(self.hit(i), id=str(i), text=self.hit(i)["content"], start_offset=i*10,
                       end_offset=i*10+10) for i in range(5)]
         self.tools.indexes.chunks.return_value = nodes
+        # Each neighbor has an exact ten-character source span.
+        self.md.write_text("".join(str(i)*10 for i in range(5)))
+        for i, node in enumerate(nodes):
+            node.update(text="manual > Part\n\n" + str(i)*10)
+            node.pop("raw_body")
         text, mapped = self.tools.expand("E1", 2)
         self.assertEqual([item["node_id"] for item in mapped.values()], ["0", "3", "4"])
         self.tools.indexes.chunks.assert_called_with(scope.index, "default", "private-doc", "private-version")
@@ -159,7 +164,9 @@ class DocumentToolsTests(unittest.TestCase):
         nodes = build_chunks(canonical, metadata, config, list)
         self.assertEqual(nodes[-1].text.split("\n\n", 1)[0], "manual > Two > Three > Four")
         self.assertTrue(all(len(n.text) <= config["chunk_size"] for n in nodes))
-        self.assertIn(nodes[-1].metadata["raw_body"], canonical)
+        node = nodes[-1]
+        self.assertNotIn("raw_body", node.metadata)
+        self.assertTrue(node.text.endswith(canonical[node.metadata["start_offset"]:node.metadata["end_offset"]]))
         model, encode = MagicMock(), MagicMock()
         model.get_text_embedding_batch.return_value = [[1.0] + [0.0]*1023 for _ in nodes]
         encode.side_effect = lambda texts: ([[9] for _ in texts], [[1.0] for _ in texts])

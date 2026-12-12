@@ -5,6 +5,9 @@ import { useCallback, useEffect, useState } from "react";
 export type Source = {
   document_id: string;
   name: string;
+  canonical_url: string | null;
+  original_filename: string | null;
+  created_at: string;
   source_type: string;
   active_version: string | null;
   active_version_id: string | null;
@@ -47,6 +50,10 @@ export type Citation = {
   section_id?: string | null;
   page_start?: number | null;
   quoted_text?: string;
+  node_id?: string | null;
+  document_title?: string;
+  version_label?: string;
+  chunk_text?: string;
 };
 
 export type Activity = {
@@ -120,4 +127,10 @@ export function useJobs() {
     return () => clearInterval(timer);
   }, [pending, reload]);
   return { jobs: data, error, loading, reload };
+}
+
+export function jobOperation(operation: string) {
+  const labels: Record<string, string> = { ingest: "Import", delete: "Delete", reindex: "Reindex",
+    experiment_build: "Build", experiment_activate: "Promotion", experiment_delete: "Delete experiment" };
+  return labels[operation] ?? operation;
 }

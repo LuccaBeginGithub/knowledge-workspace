@@ -9,6 +9,8 @@ from llama_index.core.vector_stores.utils import metadata_dict_to_node
 from qdrant_client import QdrantClient
 
 from backend.config import load_settings
+from backend.storage.database import connect
+from backend.storage.files import contained
 from backend.ingestion.chunks import tokenizer
 from backend.ingestion.indexes import DENSE, SPARSE, EMBEDDING_REVISION, embedding_model
 from backend.retrieval.sparse import PHASE_ZERO_PREPROCESSING, sparse_encoder, sparse_text
@@ -50,11 +52,15 @@ def main():
     actual = dict(zip(point.vector[SPARSE].indices, point.vector[SPARSE].values, strict=True))
     expected = dict(zip(indices[0], values[0], strict=True))
     assert expected.keys() == actual.keys() and all(math.isclose(v, actual[i], rel_tol=1e-5) for i,v in expected.items())
+    with connect(root / "data-4d/app.db", read_only=True) as db:
+        path, = db.execute("SELECT markdown_path FROM document_versions WHERE version_id=?", (cite["version_id"],)).fetchone()
+    canonical = contained(root / "data-4d", path).read_text(encoding="utf-8")
+    original = canonical[node.metadata["start_offset"]:node.metadata["end_offset"]] if node.metadata["start_offset"] is not None else node.metadata["raw_body"]
     report = {"points_checked": len(nodes), "max_chunk_tokens": max(lengths), "neighbor_chains": len(versions),
               "node": node.id_, "version": cite["version_id"], "stored_text": node.text,
               "dense_input": node.text, "sparse_callback_input": node.get_content(metadata_mode=MetadataMode.EMBED),
               "normalized_bm25_input": sparse_text(node.text), "sparse_weights_matched": len(actual),
-              "dense_max_abs_difference": error, "original_body": node.metadata["raw_body"], "live_tool_label": "E1"}
+              "dense_max_abs_difference": error, "original_body": original, "live_tool_label": "E1"}
     (root / "results/index-audit.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
     print({k: report[k] for k in ("points_checked", "max_chunk_tokens", "neighbor_chains", "dense_max_abs_difference")})
 

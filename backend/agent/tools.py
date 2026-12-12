@@ -86,12 +86,27 @@ class RunTools:
         return "\n\n".join(parts) or "No results.", pending
 
     def chunks(self, rows, cap=None):
-        seen, sources = set(), []
+        seen, sources, markdown = set(), [], {}
         for row in rows:
             text = row["content"]
             if text not in seen:
                 seen.add(text)
-                sources.append((text, row | {"content": CONTINUATION.sub("", PAGE.sub("", row["raw_body"])).strip()}))
+                version = self.scope.versions[row["version_id"]]
+                start, end = row.get("start_offset"), row.get("end_offset")
+                if start is None and end is None:
+                    raw = row["raw_body"]
+                else:
+                    if version["version_id"] not in markdown:
+                        markdown[version["version_id"]] = self.markdown(version)
+                    source = markdown[version["version_id"]]
+                    if not (isinstance(start, int) and isinstance(end, int) and 0 <= start < end <= len(source)):
+                        raise RetrievalError("Invalid chunk source offsets.")
+                    raw = source[start:end]
+                body = CONTINUATION.sub("", PAGE.sub("", raw)).strip()
+                if not body or not text.endswith("\n\n" + body):
+                    raise RetrievalError("The chunk does not match its source passage.")
+                sources.append((text, row | {"content": body, "chunk_text": text,
+                                             "document_title": version["name"], "version_label": version.get("version")}))
         return self.render(sources, cap=cap)
 
     def search(self, query: str, documents: list[str] | None = None,
@@ -159,7 +174,7 @@ class RunTools:
         if not raw.strip():
             return "No content.", {}
         start_pos = sum(map(len, lines[:section.start_line])) + offset
-        item = dict(part, content=raw, document_id=row["document_id"], version_id=row["version_id"],
+        item = dict(part, content=raw, document_title=document, version_label=row.get("version"), document_id=row["document_id"], version_id=row["version_id"],
                     start_offset=start_pos, end_offset=start_pos+len(part["content"]),
                     section_id=section.section_id or None, heading_path=section.heading_path)
         text = header + "\n\n" + raw

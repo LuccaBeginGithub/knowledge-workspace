@@ -1,11 +1,14 @@
 "use client";
 
+import { useLanguage } from "../lib/language";
+
 import { useEffect, useRef, type ReactNode } from "react";
 import { Button } from "./ui/button";
 
 export function ReadError({ message, retry }: { message: string; retry?: () => void }) {
-  return <div className="status-panel"><p className="notice error" role="alert">{message}</p>
-    {retry && <Button variant="outline" size="sm" onClick={retry}>Retry</Button>}</div>;
+  const { t, errorLabel } = useLanguage();
+  return <div className="status-panel"><p className="notice error" role="alert">{errorLabel(message)}</p>
+    {retry && <Button variant="outline" size="sm" onClick={retry}>{t("Retry")}</Button>}</div>;
 }
 
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {

@@ -1,5 +1,7 @@
 "use client";
 
+import { useLanguage } from "../lib/language";
+
 import { useState } from "react";
 import { apiUrl, useResource, type Activity } from "../lib/workspace";
 import { ReadError } from "./workspace-controls";
@@ -33,53 +35,55 @@ function TraceText({ value }: { value: unknown }) {
 }
 
 function Usage({ counts }: { counts: ModelCall["usage"] }) {
+  const { t } = useLanguage();
   return counts ? <dl className="trace-usage">
-    <div><dt>Input tokens</dt><dd>{counts.prompt_tokens ?? "—"}</dd></div>
-    <div><dt>Output tokens</dt><dd>{counts.completion_tokens ?? "—"}</dd></div>
-    <div><dt>Total tokens</dt><dd>{counts.total_tokens ?? "—"}</dd></div>
-    {counts.reasoning_tokens !== undefined && <div><dt>Reasoning tokens</dt><dd>{counts.reasoning_tokens}</dd></div>}
-  </dl> : <p className="muted">Token usage unavailable for this call.</p>;
+    <div><dt>{t("Input tokens")}</dt><dd>{counts.prompt_tokens ?? "—"}</dd></div>
+    <div><dt>{t("Output tokens")}</dt><dd>{counts.completion_tokens ?? "—"}</dd></div>
+    <div><dt>{t("Total tokens")}</dt><dd>{counts.total_tokens ?? "—"}</dd></div>
+    {counts.reasoning_tokens !== undefined && <div><dt>{t("Reasoning tokens")}</dt><dd>{counts.reasoning_tokens}</dd></div>}
+  </dl> : <p className="muted">{t("Token usage unavailable for this call.")}</p>;
 }
 
 function Call({ call, number, results }: { call: ModelCall; number: number; results: Map<string, ToolResult> }) {
+  const { t } = useLanguage();
   return <details className="trace-call">
-    <summary>LLM call {number} · {call.finish_reason ?? (call.complete ? "Finished" : "Incomplete")}
+    <summary>{t("LLM call")} {number} · {t(call.finish_reason ?? (call.complete ? "Finished" : "Incomplete"))}
       {call.http_status !== null && call.http_status >= 400 && ` · HTTP ${call.http_status}`}</summary>
     <p className="muted">{call.model_returned ?? call.model_requested}{call.provider_id && ` · ${call.provider_id}`}</p>
     <Usage counts={call.usage} />
     <details>
-      <summary>Input messages ({call.messages.length})</summary>
+      <summary>{t("Input messages (")}{call.messages.length})</summary>
       {call.messages.map(({ role, content, ...fields }, index) =>
         <div className="trace-message" key={index}>
-          <strong>{role === "system" ? "System prompt" : role}</strong>
+          <strong>{t(role === "system" ? "System prompt" : role)}</strong>
           {content != null && <TraceText value={content} />}
           {Object.keys(fields).length > 0 && <TraceText value={fields} />}
         </div>)}
     </details>
     <details>
-      <summary>Provider reasoning</summary>
+      <summary>{t("Provider reasoning")}</summary>
       {call.reasoning && <TraceText value={call.reasoning} />}
       {call.reasoning_details.length > 0 && <details>
-        <summary>Provider reasoning details ({call.reasoning_details.length})</summary>
+        <summary>{t("Provider reasoning details (")}{call.reasoning_details.length})</summary>
         <TraceText value={call.reasoning_details} />
       </details>}
       {!call.reasoning && call.reasoning_details.length === 0 &&
-        <p className="muted">The provider returned no reasoning for this call.</p>}
+        <p className="muted">{t("The provider returned no reasoning for this call.")}</p>}
     </details>
     <details>
-      <summary>Model output</summary>
-      {call.output ? <TraceText value={call.output} /> : <p className="muted">No text output.</p>}
+      <summary>{t("Model output")}</summary>
+      {call.output ? <TraceText value={call.output} /> : <p className="muted">{t("No text output.")}</p>}
     </details>
     {call.tool_calls.length > 0 && <details>
-      <summary>Selected tool calls ({call.tool_calls.length})</summary>
+      <summary>{t("Selected tool calls (")}{call.tool_calls.length})</summary>
       {call.tool_calls.map((tool, index) => {
         const result = tool.id ? results.get(tool.id) : undefined;
         return <div className="trace-message" key={index}>
-          <strong>{tool.name || "Tool name unavailable"}</strong>
+          <strong>{tool.name || t("Tool name unavailable")}</strong>
           {tool.id && <p className="muted">{tool.id}</p>}
           {tool.arguments && <TraceText value={tool.arguments} />}
-          {result ? <details><summary>Full tool result</summary><TraceText value={result.content} /></details>
-            : <p className="muted">No result captured for this tool call.</p>}
+          {result ? <details><summary>{t("Full tool result")}</summary><TraceText value={result.content} /></details>
+            : <p className="muted">{t("No result captured for this tool call.")}</p>}
         </div>;
       })}
     </details>}
@@ -87,16 +91,18 @@ function Call({ call, number, results }: { call: ModelCall; number: number; resu
 }
 
 export function ActivitySummaries({ items }: { items: Activity[] }) {
+  const { t } = useLanguage();
   return items.map((item, index) =>
     <div className="tool-call" key={index}>
       <div className="inline-between"><strong>{item.name}</strong>
-        {item.latency_ms !== undefined && <span>{item.latency_ms} ms</span>}</div>
+        {item.latency_ms !== undefined && <span>{item.latency_ms} {t("ms")}</span>}</div>
       <code>{JSON.stringify(item.arguments)}</code>
-      <span>{item.summary ?? (item.result_chars !== undefined ? `${item.result_chars} characters` : "Running…")}</span>
+      <span>{item.summary ?? (item.result_chars !== undefined ? t("{count} characters", { count: item.result_chars }) : t("Running…"))}</span>
     </div>);
 }
 
 export function AgentActivity({ reference, thread }: { reference: ActivityReference; thread: string }) {
+  const { t, errorLabel } = useLanguage();
   const [requested, setRequested] = useState(false);
   const path = `conversations/${encodeURIComponent(thread)}/messages/${encodeURIComponent(reference.messageId)}/trace`;
   const resource = useResource<Trace>(requested && reference.hasTrace ? apiUrl(path) : null);
@@ -107,20 +113,20 @@ export function AgentActivity({ reference, thread }: { reference: ActivityRefere
   return <details className="agent-activity" onToggle={event => {
     if (event.currentTarget.open) setRequested(true);
   }}>
-    <summary>Agent activity{reference.model && ` · ${reference.model}`}{trace && ` · ${trace.calls.length} LLM ${trace.calls.length === 1 ? "call" : "calls"}`}</summary>
-    {resource.loading && <p role="status">Loading agent trace…</p>}
+    <summary>{t("Agent activity")}{reference.model && ` · ${reference.model}`}{trace && ` · ${t(trace.calls.length === 1 ? "{count} LLM call" : "{count} LLM calls", { count: trace.calls.length })}`}</summary>
+    {resource.loading && <p role="status">{t("Loading agent trace…")}</p>}
     {resource.error && <ReadError message={resource.error} retry={resource.reload} />}
     {!reference.hasTrace && <>
-      <p className="muted">A model trace was unavailable for this run.</p>
+      <p className="muted">{t("A model trace was unavailable for this run.")}</p>
       <ActivitySummaries items={reference.summaries ?? []} />
     </>}
     {trace && <>
-      <p className="muted">Run ID {trace.run_id}</p>
-      {trace.error && <p className="chat-error">{trace.error}</p>}
-      {trace.calls.length === 0 && <p className="muted">No LLM calls were captured.</p>}
+      <p className="muted">{t("Run ID")} {trace.run_id}</p>
+      {trace.error && <p className="chat-error">{errorLabel(trace.error)}</p>}
+      {trace.calls.length === 0 && <p className="muted">{t("No LLM calls were captured.")}</p>}
       {trace.calls.map((call, index) => <Call key={index} call={call} number={index + 1} results={results} />)}
       {unmatchedResults.length > 0 && <details>
-        <summary>Additional tool results</summary>
+        <summary>{t("Additional tool results")}</summary>
         {unmatchedResults.map(result => <details key={result.id}>
           <summary>{result.name}</summary><TraceText value={result.content} />
         </details>)}
