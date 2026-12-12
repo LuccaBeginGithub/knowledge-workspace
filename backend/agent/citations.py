@@ -28,15 +28,18 @@ def answer_object(raw):
 
 
 def validated_answer(raw, evidence, kb_id, gap=None):
-    """Keep the answer text. Older callers may still pass their fallback text."""
+    """Preserve uncited conversation replies and check citations against this turn's evidence."""
     output = answer_object(raw)
     answer = output["answer"] if output is not None else raw
     declarations = output["citations"] if output else []
+    markers = LABEL.findall(answer)
+    if not markers and not declarations:
+        return answer, []
     items = {f"C{n}": item for n, item in enumerate(declarations, 1)}
     by_evidence = {item["evidence_id"]: item for item in declarations
                    if isinstance(item, dict) and isinstance(item.get("evidence_id"), str)}
-    for match in LABEL.finditer(answer):
-        key = match[1] or match[2]
+    for ascii_label, wide_label in markers:
+        key = ascii_label or wide_label
         if key not in items:
             if output is None and key.startswith("E"):
                 items[key] = {"evidence_id": key, "quoted_text": evidence.get(key, {}).get("content")}

@@ -9,15 +9,19 @@ Each reply's **Agent activity** shows the model selected for that turn.
 The OpenRouter default comes from `MODEL_NAME`; additional choices come
 from `agent.workspace_models` in `config.yaml`.
 
-This checkout uses its own SQLite database, source files and 86 indexed
-chunks in `data-4d/`. To restart the provisioned local preview, run each
-command in a separate terminal from this worktree. The backend terminal
+Ask a follow-up to recall an earlier answer. Copilot identifies the
+conversation as its source. Ask it to verify the answer against the
+documents to get fresh, clickable citations.
+
+The provisioned workspace uses its own SQLite database, source files and
+index in `knowledge-workspace-4d/data-4d/`. To restart it, run each
+command in a separate terminal from the `knowledge-workspace-4d` worktree. The backend terminal
 needs working OpenRouter connectivity and should bypass the proxy for loopback.
 
 ```sh
 (cd data-4d/qdrant-service && QDRANT__SERVICE__HOST=127.0.0.1 QDRANT__SERVICE__HTTP_PORT=16333 QDRANT__SERVICE__GRPC_PORT=16334 QDRANT__TELEMETRY_DISABLED=true ./qdrant)
 
-EVAL_ARM=document EVAL_DATA_DIR=data-4d EVAL_DB=data-4d/app.db EVAL_COLLECTION=test_4d_document EVAL_PORT=8015 EVAL_SETTINGS_ROOT=../knowledge-workspace EVAL_QDRANT_URL=http://127.0.0.1:16333 uv run --locked python eval/server.py
+FASTEMBED_CACHE_PATH="$HOME/.cache/fastembed" EVAL_ARM=document EVAL_DATA_DIR=data-4d EVAL_DB=data-4d/app.db EVAL_COLLECTION=test_4d_document EVAL_PORT=8015 EVAL_SETTINGS_ROOT=../knowledge-workspace EVAL_QDRANT_URL=http://127.0.0.1:16333 uv run --locked python eval/server.py
 
 WORKSPACE_BACKEND_URL=http://127.0.0.1:8015 pnpm --dir frontend start -p 3015
 ```

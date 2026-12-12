@@ -4,7 +4,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from llama_index.core.llms import ChatMessage
 
-from backend.agent.citations import missing_citations
+from backend.agent.citations import LABEL, missing_citations
 from backend.retrieval.scope import RetrievalError
 from backend.storage.database import connect
 
@@ -36,7 +36,13 @@ class RunRecord:
                 "WHERE error IS NULL AND (role='assistant' OR next_error IS NULL) ORDER BY rowid",
                 (self.conversation_id,),
             ).fetchall()
-        return [ChatMessage(role=role, content=content) for role, content in rows if content]
+        history = []
+        for role, content in rows:
+            # Strip turn-local citation markers only in the model's copy.
+            content = LABEL.sub("", content or "")
+            if content.strip():
+                history.append(ChatMessage(role=role, content=content))
+        return history
 
     def finish(self, message_id, question, answer, calls, citations, latency_ms, usage, error, trace):
         with connect(self.database) as db:

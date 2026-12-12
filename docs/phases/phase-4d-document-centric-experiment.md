@@ -152,6 +152,8 @@ The documents available are listed below.
 
 Keep the existing model, temperature and runtime budgets (they stay as the backstop). Do not add per-question-type procedures. Any later addition must come from a failure in the comparison and be recorded as a decision. Report the token count of the old and new prompts.
 
+**Post-experiment follow-up policy (2026-12-12).** The prompt above records the original comparison. The running workspace can now recall an established fact without retrieval and explicitly attributes it to the conversation. Verification, updated information, original sources and new facts require current-turn retrieval. The backend strips old citation markers from the model's copy of prior messages. Saved messages retain their original citations.
+
 ## 7. Comparison
 
 Run each question once per arm, then report. Single runs are noisy, so treat differences on one question as weak evidence.

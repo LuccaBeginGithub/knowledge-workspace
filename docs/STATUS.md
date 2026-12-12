@@ -897,3 +897,23 @@ The local preview is available at [the Document-centric workspace](http://127.0.
 
 - Offer the two models already exercised on these documents. The configured default is the first choice, and each run takes an independent selection. Store the preference in the browser and the requested model in the existing message record.
 - The existing Docker listener on 6333 timed out. The preview uses the project-pinned Qdrant release with isolated on-disk storage under `data-4d/qdrant-service`. The [README](../README.md) includes restart commands.
+
+## Conversational follow-ups, 2026-12-12
+
+Run `596c08be-e9f4-4ce8-b491-ec849550a301` received four prior replies containing `[E1]` and made zero tool calls. Both citations in its answer were unsupported. The revised prompt allows attributed recall and requests fresh retrieval for verification, updated information, original sources and new facts. The backend strips citation markers from prior user and assistant messages only in the model input.
+
+Live GLM checks in one conversation on the Document-centric workspace:
+
+| Turn | Tool calls | LLM calls | Result | Run ID |
+| --- | ---: | ---: | --- | --- |
+| New Matrice 400 signal-range question | 1 | 2 | FCC 40 km, CE/SRRC/MIC 20 km, two verified citations | `a6fddeb4adeb4e66ba766abb91ae7a09` |
+| Identical question | 0 | 1 | Attributed both values to the previous conversation, no markers or links | `aa676a3146454174a3aea01b94951cd1` |
+| Verify those distances against the current original specifications | 1 | 2 | Three verified citations to the Matrice 400 specifications | `f34763b7c1f14786ad7fbaef41f0905e` |
+| Ask about a previously undiscussed flight time | 2 | 3 | 59 minutes, three verified citations | `bb4f38e5b8db4f56998b3636d621090c` |
+
+The saved history returned the original messages, with 2, 0, 3 and 3 citations respectively. All eight source links opened. The full unittest suite passed 66 tests, and frontend lint and typecheck passed.
+
+**Decisions made**
+
+- The existing agent decides between recall and retrieval in its normal call. An answer without citation markers or declarations passes through verbatim with an empty citation list. The existing missing-citation metric still records marker absence, including intentional recall. An unknown marker remains unsupported and unlinked.
+- An intermediate live run (`a00007a61051457696f721b314c77a51`) recovered from a search error by reading a section, but omitted citations. The OS temporary directory had lost the BM25 model files. Restored the same model revision in the persistent FastEmbed model directory, explicitly instructed the agent to include the label for every retrieved fact, and repeated the four-turn check above. Tool counts are observed outcomes, not fixed routing rules.

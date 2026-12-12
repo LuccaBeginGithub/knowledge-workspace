@@ -30,6 +30,7 @@ Four stores only. Nothing else holds document content.
 8. Use LlamaIndex and Qdrant features before writing custom code.
 9. Failures are visible with a readable reason. Nothing is silently dropped.
 10. The answer language follows the question language.
+11. Copilot may recall a fact established earlier in the conversation. It attributes that fact to the conversation and omits citation markers. Requests for verification, updated information, original sources, or new facts require fresh document evidence. Only evidence returned in the current run can support a document citation.
 
 ## Ingestion limits
 

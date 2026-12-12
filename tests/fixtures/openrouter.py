@@ -52,6 +52,8 @@ def mock_chat(request, *, mode=None, delay=0):
         raise httpx.ReadTimeout(f"{TEST_KEY}: {RAW_BODY}", request=request)
     if mode == "empty":
         deltas, finish = [{"role": "assistant"}], "stop"
+    elif mode == "recall":
+        deltas, finish = [{"role": "assistant", "content": "Based on our previous conversation, the value is 42."}], "stop"
     elif results and mode in {"clarify", "uncited", "prior-evidence"}:
         output = {
             "clarify": '{"clarification": "document_version"}',

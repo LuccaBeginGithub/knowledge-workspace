@@ -9,6 +9,7 @@ from unittest.mock import patch
 import httpx
 from fastapi.testclient import TestClient
 
+from backend.agent.prompts import RULES
 from backend.config import load_settings
 from backend.ingestion.indexes import Indexes
 from backend.main import create_app
@@ -134,7 +135,7 @@ class AgentTests(unittest.TestCase):
         self.assertTrue(all("agent_trace" not in row for row in history))
         one, two = response["calls"]
         self.assertEqual([item["role"] for item in one["messages"]], ["system", "user", "user"])
-        self.assertIn("evidence", one["messages"][0]["content"])
+        self.assertEqual(one["messages"][0]["content"], RULES)
         self.assertEqual(one["messages"][-1]["content"], RUN_INPUT["messages"][0]["content"])
         self.assertEqual(one["reasoning"], "Original provider reasoning continues. [redacted]")
         self.assertEqual(one["reasoning_details"][0]["text"], "Original provider reasoning ")
@@ -179,11 +180,50 @@ class AgentTests(unittest.TestCase):
         self.assertIn("evidence-token", events[-1]["message"])
         self.assertNotIn("The value is 42.", json.dumps(events))
 
-    def test_followup_needs_fresh_evidence(self):
+    def test_citing_a_prior_label_without_current_evidence_is_unsupported(self):
         self.run_agent("plain")
         events = self.run_agent("prior-evidence")
         snapshot = next(e["snapshot"] for e in events if e["type"] == "STATE_SNAPSHOT")
         self.assertEqual(snapshot["citations"], [{"citation_id": "E1", "status": "unsupported", "link": None}])
+
+    def test_recall_then_verify_keeps_old_labels_out_of_model_history(self):
+        question = "What value appears in the document? My notes say 【C2】."
+        self.run_agent("plain", payload=RUN_INPUT | {
+            "messages": [{"id": "first", "role": "user", "content": question}],
+        })
+        recalled = self.run_agent("recall", payload=RUN_INPUT | {
+            "messages": [{"id": "recall", "role": "user", "content": "Remind me of that value."}],
+        })
+        self.assertFalse(any(e["type"] == "TOOL_CALL_START" for e in recalled))
+        self.assertEqual(next(e["snapshot"]["citations"] for e in recalled if e["type"] == "STATE_SNAPSHOT"), [])
+        events = self.run_agent("plain", payload=RUN_INPUT | {
+            "messages": [{"id": "verify", "role": "user", "content": "Verify that against the current document."}],
+        })
+        self.assertTrue(any(e["type"] == "TOOL_CALL_RESULT" for e in events))
+        citation = next(e["snapshot"]["citations"][0] for e in events if e["type"] == "STATE_SNAPSHOT")
+        self.assertEqual((citation["status"], citation["version_id"]), ("verified", "version"))
+        with TestClient(create_app(self.settings)) as client:
+            history = client.get("/conversations/fixture-thread").json()
+
+            def calls(message):
+                return client.get(f"/conversations/fixture-thread/messages/{message['message_id']}/trace").json()["calls"]
+
+            recall_calls = calls(history[3])
+            verify_calls = calls(history[5])
+        self.assertEqual(history[0]["content"], question)
+        self.assertEqual(history[1]["content"], "The value is 42. [E1]")
+        self.assertEqual(history[1]["citations"][0]["status"], "verified")
+        self.assertEqual(len(recall_calls), 1)
+        self.assertEqual(recall_calls[0]["tool_calls"], [])
+        self.assertEqual(history[3]["content"], "Based on our previous conversation, the value is 42.")
+        self.assertEqual(recall_calls[0]["output"], history[3]["content"])
+        for trace in (recall_calls, verify_calls):
+            first = trace[0]["messages"]
+            self.assertIn("The value is 42.", [m["content"].strip() for m in first if m["role"] == "assistant"])
+            for m in first:
+                if m["role"] in ("user", "assistant"):
+                    self.assertNotRegex(m["content"], r"\[E1\]|【C2】")
+        self.assertTrue(any(m["role"] == "tool" and "[E1]" in m["content"] for m in verify_calls[-1]["messages"]))
 
     def test_document_filter_narrows_inventory(self):
         payload = RUN_INPUT | {"forwardedProps": {"retrievalScope": {"documentIds": []}}}
