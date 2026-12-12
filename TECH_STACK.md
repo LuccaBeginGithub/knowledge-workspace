@@ -67,6 +67,8 @@ The agent snapshots the active physical collection and authorized document versi
 
 ## Reader limits
 
+Docling exports pictures as short Markdown comments. The shared cleaner also handles data-URI images from HTML and Markdown uploads. It locates illustrations for the reader and excludes their bytes from the index. For older files it maps the cleaned text to the stored source offsets and section anchors.
+
 The guarded URL client fetches static HTTP(S) bytes with destination checks on every redirect. The reader extracts content from the saved response without executing JavaScript. Empty HTML shells and detected challenge pages fail with a readable reason. A page that exposes some text in its initial HTML may yield only that text. Browser fallback is deferred and `parsing.browser_fallback` is set to `false`.
 
 Docling 2.156.0 selects RapidOCR 3.10.1 with the PP-OCRv6 small recognizer on ONNX Runtime. `ocr_languages: [zh, en]` selects the `ch` route because it recognized Simplified Chinese and English together on the same line in an image-only PDF. Other multi-language lists fail explicitly. The scan also reproduced an extra digit in a percentage, so the result verifies script coverage and leaves transcription accuracy as a limitation. [RapidOCR model list](https://github.com/RapidAI/RapidOCRDocs/blob/main/docs/model_list.md)

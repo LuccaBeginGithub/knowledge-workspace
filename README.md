@@ -21,12 +21,19 @@ Open a chunk citation to see its document title, version and the full stored chu
 If an older index has been replaced and its chunk is unavailable, the card shows
 the saved, validated quotation.
 
-Documents with embedded images keep their original file and full parsed Markdown.
-Before chunking, the indexer skips inline image data and keeps the surrounding text,
-including captions, descriptive alt text and text extracted by OCR. Dense and BM25
-search use the same cleaned chunks. Citations retain the source page when available
-and the exact Markdown character ranges, including separate ranges for repeated
-table headers and their rows. Existing indexes pick up this change when rebuilt.
+Open **Original** to see a PDF's illustrations. The parsed Markdown keeps captions,
+descriptive alt text, tables and text extracted by OCR. Ingestion removes embedded
+image data before indexing and section processing. Search, outlines and direct
+reads use this readable text. Older versions use a cleaned view over the stored
+Markdown so their existing chunk citations, page ranges and section anchors still work.
+For indexes built before image filtering, rebuild the index to update search results.
+
+Each question can use up to 10 tool calls and 16,000 evidence tokens within 120 seconds.
+Once a run uses retrieval, the last 24 seconds are reserved for answering. Reaching
+a retrieval limit closes the tools and gives the selected model one final call with
+the evidence gathered so far. If the answer cannot be verified, Copilot reports the
+gap. Agent traces retain the tool evidence for inspection. The next question receives
+the conversation history and starts with its own evidence.
 
 Ask a follow-up to recall an earlier answer. Copilot identifies the
 conversation as its source. Ask it to verify the answer against the

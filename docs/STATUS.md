@@ -996,3 +996,17 @@ Workspace and Retrieval Lab agentic runs close retrieval when ten tool calls hav
 Playwright submitted the original question in a fresh conversation with GLM. Run `1e40d958-5c6d-4bae-9824-be93513426f4` used ten tools and 5,210 evidence tokens. Its ninth and final model call had tools disabled and received all six admitted evidence-bearing results. It returned a Chinese answer with four verified citations in 40.6 seconds. The answer referred the user to the original illustration for unverified names and quantities. There were no oversized read errors, but the model still tried repeated expansions and direct reads.
 
 To make the cause of the evidence gap visible earlier, ingestion now keeps Docling's small figure-location comment. Direct reads identify an omitted illustration at its position in the returned passage. The notice is separate from quotable source text. Legacy files derive the same location from the existing embedded image. The expand tool's description also gives a valid example evidence label.
+
+## Phase 5d, step 3, 2026-12-12
+
+State: done on the main checkout and the provisioned Document-centric workspace.
+
+| Check | Observed result |
+| --- | --- |
+| Actual Docling reparse of the original guide with the pinned local models | Eight page markers, 53 figure-location comments and 24,047 characters of readable Markdown. The “In the Box” passage included the shipping note. The parsed output contained no embedded image data and the PDF hash stayed the same. The reparse used memory and did not overwrite the existing version. |
+| Playwright replay after adding the illustration notice | GLM answered “matrice 400 物品清单” in 22.345 seconds in run `467badc7-f6f3-41a7-a633-5203bb2e31c1`. Seven model calls, six tools, 4,709 evidence tokens and five verified citations. The read contained a figure notice. The answer stated that complete names and quantities could not be verified from text. There was no oversized read or budget error. |
+| Trace and conversation follow-up | During the guide run, subsequent model requests included the earlier raw tool results. The follow-up `74d4b6d5-07af-475e-81fa-04c0db53521a` received the user and assistant history, with zero raw tool messages or prior evidence passages in the request. It answered in one model call with zero retrieval calls. |
+| Browser navigation | The cited section opened at its Markdown anchor, the eight-page original rendered, and the Markdown viewer showed the guide with zero data-URI images. |
+| `uv run --locked python -m unittest discover -s tests` and `pnpm --dir frontend lint` | Both exited 0. All 76 tests passed. |
+
+The first live replay exercised budget exhaustion directly. The second finished before the limit. Tool choices and counts are observations of those runs.
