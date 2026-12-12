@@ -936,3 +936,9 @@ The workspace has a persistent English / 简体中文 selector, separate convers
 | Read-only audit of the existing Document-centric Qdrant index | For all 86 nodes across three versions, slicing canonical Markdown by the stored offsets reproduced the previous raw body exactly. |
 | Playwright, existing corpus | Restored a Matrice 400 conversation. The citation card displayed the readable version and exactly matched the stored contextualized chunk. Navigation, trace inspection and language persistence passed. |
 | Playwright, main checkout with temporary SQLite, in-memory Qdrant and fixture provider | File and URL uploads reached Ready and appeared without reloading. Verified filename, clickable URL, recorded date, section order and collapse, version navigation, new chat, session restore and exact citation display. Shift + Enter inserted a newline, composition events submitted zero times and Enter submitted one turn. |
+
+## Matrice 400 FAQ import recovery, 2026-12-12
+
+The original FAQ snapshot and parsed Markdown were present after the first import failed at the chunking stage (07:50:49 UTC). The worker recorded a generic ingestion error. The precise exception from that attempt is unknown. A read-only replay produced 25 chunks from the same Markdown with the pinned, locally cached tokenizer. A separate replay with network access confirmed that tokenizer initialization issued Hugging Face Hub metadata requests despite the cached revision.
+
+The provisioned preview was restarted with `HF_HUB_OFFLINE=1` and the existing FastEmbed cache. Retrying the original job through the API completed at 07:53:30 UTC. The frontend proxy returned the active `matrice-400/faq · v1` version and 25 chunks. A hybrid search restricted to that version returned three hits.
