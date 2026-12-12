@@ -1,4 +1,5 @@
 import asyncio
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from difflib import get_close_matches
 from functools import cached_property
@@ -191,13 +192,19 @@ class RunTools:
                     section_id=section.section_id or None, heading_path=section.heading_path)
         if len(spans) > 1:
             item["source_spans"] = spans
-        text = header + "\n\n" + raw
-        if part["has_more"]:
-            text += f"\n(continues, offset={part['next_offset']})"
+        continuation = f"\n(continues, offset={part['next_offset']})" if part["has_more"] else ""
+        marker = "[Illustration in the original; its contents are unavailable to text retrieval.]"
+        cut = bisect_left(view.cuts, start_pos)
+        if (cut < len(view.cuts) and view.cuts[cut] < start_pos + len(part["content"])
+                and len(raw) + len(continuation) + len(marker) <= available):
+            pos = view.cuts[cut] - start_pos
+            annotated = part["content"][:pos] + marker + part["content"][pos:]
+            raw = CONTINUATION.sub("", PAGE.sub("", annotated))
+        text = header + "\n\n" + raw + continuation
         return self.render([(text, item)])
 
     def read_section(self, document: str, section: str, offset: Annotated[int, Field(ge=0)] = 0):
-        """Read a section by its path. Follow printed offsets. For image-only details, state the text limitation and refer to the original."""
+        """Read a section by its path. Follow printed offsets. If an illustration replaces the requested details, cite this passage, explain the text limitation and finish."""
         return self.read(document, section, offset)
 
     def read_document(self, document: str, offset: Annotated[int, Field(ge=0)] = 0):
@@ -205,7 +212,7 @@ class RunTools:
         return self.read(document, None, offset)
 
     def expand(self, evidence: str, count: Annotated[int, Field(ge=1, le=2)] = 1):
-        """Read previous and next chunks around evidence returned during this run."""
+        """Read adjacent text around a truncated result. Use its label (e.g. E1), not a heading. Illustrations are only available in the original."""
         item = self.evidence.get(evidence)
         if not item or self.scope.active.get(item["document_id"]) != item["version_id"]:
             raise RetrievalError("Unknown evidence label in this run.")

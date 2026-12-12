@@ -10,18 +10,19 @@ _PAYLOAD = r"[a-z0-9+/_=-]+"
 _FOLDED = _PAYLOAD + r"(?:[ \t]*\r?\n[ \t]*" + _PAYLOAD + r")*"
 _URI = _MEDIA + r",[^\s()<>'\"]+"
 _DATA = r"(?:" + _HEADER + _FOLDED + "|" + _URI + ")"
+FIGURE = "<!-- image -->"
 IMAGE_DATA = re.compile(
     r"!\[(?P<alt>(?:\\.|[^\]\\\n])*)\]\(\s*<?" + _DATA + r">?"
     r"""(?:(?P<gap>\s+)["'](?P<title>[^"'\n]*)["'])?\s*\)"""
     r"""|(?P<html><img\b(?:[^>"']|"[^"]*"|'[^']*')*>)"""
     r"|" + _HEADER + _FOLDED + r"(?=[ \t]*[)>\"'])"
-    r"|" + _HEADER + _PAYLOAD + "|" + _URI,
+    r"|" + _HEADER + _PAYLOAD + "|" + _URI + "|" + re.escape(FIGURE),
     re.IGNORECASE | re.ASCII,
 )
 _ALT_ATTR = re.compile(r"""\s+(?:alt|title)\s*=\s*(["'])(.*?)\1""", re.I | re.S)
 
 
-def image_cuts(markdown):
+def image_parts(markdown):
     for match in IMAGE_DATA.finditer(markdown):
         keep = []
         if match["html"] is not None:
@@ -38,6 +39,22 @@ def image_cuts(markdown):
                 if keep:
                     keep.append(match.span("gap"))
                 keep.append(match.span("title"))
+        yield match, keep
+
+
+def storage_markdown(markdown):
+    """Keep a small figure marker and the original caption text, without picture bytes."""
+    parts = []
+    cursor = 0
+    for match, keep in image_parts(markdown):
+        parts.extend((markdown[cursor:match.start()], FIGURE))
+        parts.extend(markdown[a:b] for a, b in keep)
+        cursor = match.end()
+    return "".join([*parts, markdown[cursor:]]) if parts else markdown
+
+
+def image_cuts(markdown):
+    for match, keep in image_parts(markdown):
         cursor = match.start()
         for left, right in keep:
             if cursor < left:

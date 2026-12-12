@@ -80,6 +80,7 @@ class IngestionTests(unittest.TestCase):
         with connect(self.app.state.database) as db:
             path, = db.execute("SELECT markdown_path FROM document_versions WHERE document_id=?", (doc,)).fetchone()
         stored = (self.settings.data_dir / path).read_text()
+        self.assertEqual(stored.count("<!-- image -->"), 3)
         self.assertEqual(self.client.get(f"/documents/{doc}/original").content, content)
         self.assertEqual(self.client.get(f"/documents/{doc}/parsed").text, stored)
         for removed in ("base64", "![", "<img"):

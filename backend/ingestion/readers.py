@@ -9,7 +9,7 @@ from llama_index.readers.web import BeautifulSoupWebReader
 from markdown_it import MarkdownIt
 from markdownify import markdownify
 
-from backend.ingestion.image_text import IndexText
+from backend.ingestion.image_text import FIGURE, storage_markdown
 from backend.ingestion.jobs import IngestionError
 from backend.ingestion.reader_tables import dji_specs, merge_issue_tables
 
@@ -89,7 +89,7 @@ def docling_markdown(path: Path, options, raw_hash):
         captured.append(doc)
         return str(file_path)
 
-    export = {"image_mode": ImageRefMode.PLACEHOLDER, "image_placeholder": ""}
+    export = {"image_mode": ImageRefMode.PLACEHOLDER, "image_placeholder": FIGURE}
     reader = DoclingReader(
         doc_converter=converter(options["do_ocr"], options["table_structure"], options["table_mode"],
                                 tuple(options["ocr_languages"])),
@@ -125,10 +125,11 @@ def parse(path, options, *, source_url=None, raw_hash=None, fallback_title=None)
                 markdown = body
     else:
         markdown, title, lang = docling_markdown(path, options, raw_hash)
-    markdown = IndexText.from_markdown(markdown).text
-    if not markdown.strip():
+    markdown = storage_markdown(markdown)
+    text = markdown.replace(FIGURE, "")
+    if not text.strip():
         raise IngestionError("The reader extracted no content.")
-    title = next((heading for level, heading in headings(markdown) if level == 1), title)
+    title = next((heading for level, heading in headings(text) if level == 1), title)
     return markdown, title or fallback_title or path.stem, lang
 
 

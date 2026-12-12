@@ -990,3 +990,9 @@ Workspace and Retrieval Lab agentic runs close retrieval when ten tool calls hav
 **Decisions made.** Reserve 20% of the existing 120-second run deadline for finalization once a run requests retrieval. Direct conversational responses can use the full deadline. Preserve the stop reason and evidence count in the saved workspace trace. Continue to report genuine provider errors.
 
 **Verification.** `uv run --locked python -m unittest discover -s tests` exited 0 with 76 passing tests. A sequential loop and a 12-request parallel batch each executed exactly ten tools and one tool-free final model call. Exact and overflowing evidence limits, an empty-evidence final call, a slow retrieval, a slow final response and the Lab path were exercised. The next turn's first request omitted the previous raw tool text. Existing history and provider-error checks passed.
+
+## Phase 5d, live replay and illustration handling, 2026-12-12
+
+Playwright submitted the original question in a fresh conversation with GLM. Run `1e40d958-5c6d-4bae-9824-be93513426f4` used ten tools and 5,210 evidence tokens. Its ninth and final model call had tools disabled and received all six admitted evidence-bearing results. It returned a Chinese answer with four verified citations in 40.6 seconds. The answer referred the user to the original illustration for unverified names and quantities. There were no oversized read errors, but the model still tried repeated expansions and direct reads.
+
+To make the cause of the evidence gap visible earlier, ingestion now keeps Docling's small figure-location comment. Direct reads identify an omitted illustration at its position in the returned passage. The notice is separate from quotable source text. Legacy files derive the same location from the existing embedded image. The expand tool's description also gives a valid example evidence label.

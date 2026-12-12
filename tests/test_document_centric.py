@@ -244,6 +244,10 @@ class DocumentToolsTests(unittest.TestCase):
         self.assertEqual(evidence["E1"]["section_id"], expected)
         self.assertIn(expected, markdown_outline(canonical, "private-version")["html"])
         self.assertNotIn("data:image", self.tools.read_document("manual", 0)[0])
+        self.tools.settings.parameters["document_tools"]["read_chars"] = 4000
+        rendered, evidence = self.tools.read_section("manual", "In the Box", 0)
+        self.assertIn("Illustration in the original", rendered)
+        self.assertNotIn("Illustration in the original", evidence["E1"]["content"])
 
     def test_chunked_table_rows_recover_the_header_and_exact_source_rows(self):
         header = "| Part | Description |\n| --- | --- |"

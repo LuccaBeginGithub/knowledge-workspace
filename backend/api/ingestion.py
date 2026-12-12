@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from backend.ingestion import jobs
-from backend.ingestion.image_text import IndexText
+from backend.ingestion.image_text import storage_markdown
 from backend.ingestion.indexes import CHUNK_OVERLAPS, CHUNK_SIZES, active_index, desired_index, experiment_dependencies
 from backend.ingestion.jobs import IngestionError
 from backend.storage.database import connect
@@ -205,7 +205,7 @@ def serve_file(request, kb_id, document_id, version_id, field, *, inline=False):
     except (OSError, ValueError):
         raise HTTPException(404, "Stored document file is missing") from None
     if field == "markdown_path":
-        text = IndexText.from_markdown(path.read_text(encoding="utf-8")).text
+        text = storage_markdown(path.read_text(encoding="utf-8"))
         return Response(text, media_type="text/markdown", headers={"X-Content-Type-Options": "nosniff"})
     is_pdf = path.suffix.lower() == ".pdf"
     return FileResponse(path, filename=version["filename"],
