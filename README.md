@@ -1,4 +1,4 @@
-# Knowledge Workspace — 工业产品 AI 售前技术助手
+# Technical Sales Copilot — 工业产品 AI 售前技术助手
 
 [English](./README.en.md) · [开发验证记录](./docs/STATUS.md)
 
@@ -19,7 +19,7 @@
 
 当前为独立开发的单用户原型，尚未在真实企业环境中部署。测试知识库仅用于本地验证，不随仓库分发。
 
-![售前技术咨询工作台](./docs/images/workspace.png)
+![售前技术咨询工作台](./docs/images/workspace.zh-CN.png)
 
 ## 核心功能
 
@@ -29,7 +29,7 @@
 
 例如，`matrice-400/specs · v1` 的引用同时给出了无干扰、无遮挡这一适用条件。FCC 标准下为 40 公里，CE/SRRC/MIC 标准下为 20 公里。
 
-<img src="./docs/images/citation.png" width="540" alt="Matrice 400 规格引用卡，保留文档版本、图传章节、各标准下的距离和测试条件">
+<img src="./docs/images/citation.zh-CN.png" width="540" alt="Matrice 400 规格引用卡，保留文档版本、图传章节、各标准下的距离和测试条件">
 
 ## 架构与设计决策
 
@@ -84,7 +84,7 @@ flowchart LR
 
 对同一版本的浏览器实测中，三种模式均将图传段落排在第一。从语义切换到关键词检索并重新提交后，第二、三名交换了位置。
 
-![检索实验室限定 Matrice 400 规格版本，混合检索将图传段落排在第一](./docs/images/retrieval-lab.png)
+![检索实验室限定 Matrice 400 规格版本，混合检索将图传段落排在第一](./docs/images/retrieval-lab.zh-CN.png)
 
 </details>
 

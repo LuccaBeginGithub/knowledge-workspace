@@ -1,4 +1,4 @@
-# Knowledge Workspace — AI Technical Presales Assistant for Industrial Products
+# Technical Sales Copilot — AI Technical Presales Assistant for Industrial Products
 
 [简体中文](./README.md) · [Development status](./docs/STATUS.md)
 
