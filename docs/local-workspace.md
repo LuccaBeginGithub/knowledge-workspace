@@ -1,6 +1,6 @@
 # 本机 Matrice 400 工作区运行指南 · Local workspace runbook
 
-[中文项目介绍](../README.zh-CN.md) · [English project overview](../README.en.md)
+[中文项目介绍](../README.md) · [English project overview](../README.en.md)
 
 本指南适用于已配置的 Matrice 400 资料库。其原件、Markdown、SQLite 数据库（`app.db`）和 Qdrant 存储位于相邻工作树的 `../knowledge-workspace-4d/data-4d/`。服务已启动时可直接打开[已有工作区](http://127.0.0.1:3015/workspace)。
 

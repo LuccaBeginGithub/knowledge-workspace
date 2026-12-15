@@ -1,14 +1,25 @@
-# Knowledge Workspace — AI Sales Copilot for Industrial Products
+# Knowledge Workspace — AI Technical Presales Assistant for Industrial Products
 
-[简体中文](./README.zh-CN.md) · [Project home](./README.md) · [Development status](./docs/STATUS.md)
+[简体中文](./README.md) · [Development status](./docs/STATUS.md)
 
 ## Overview
 
-A customer asks how far a product can transmit. The answer depends on the model, regional standard and test conditions. Sales staff often have to search manuals, specifications and earlier releases, or ask engineering to check the same details again. Technical Sales Copilot uses agentic retrieval over the team’s product documents to shorten that search, reduce repeated requests to engineering and support presales product selection. Versioned citations let the reader check the specification before passing it on to a customer.
+Customers buying industrial products often ask about specifications, differences between models, operating conditions and technical limits. With information spread across manuals, many similar models to choose from and documents under revision, sales staff spend time searching for answers or checking the same details with R&D. Customers wait longer for answers, and engineers spend more time responding to repeat questions.
 
-This is an independently developed, single-user prototype. Evaluation has been local, with no deployment in an enterprise sales team. The screenshots and measurements use public DJI industrial product documentation. Tests covered Matrice and Dock 2 specifications, the Matrice 400 quick-start guide and FAQ, and Matrice 4 Series release notes and known issues. They exercise mixed Chinese and English terminology, similar model names, firmware identifiers, cross-page tables, PDF illustrations and changing document versions. The repository includes the test URLs and scripts. The local library is excluded, so each new installation starts empty. [Reader checks](./docs/STATUS.md#phase-0-step-2-resumed-2026-12-08) · [Version checks](./docs/STATUS.md#phase-3-version-retrieval-revision-implementation-2026-12-10)
+The project grew out of firsthand experience working at an industrial products company. It uses agentic retrieval-augmented generation (Agentic RAG) to bring a product knowledge base, technical Q&A and source verification into one presales workspace.
 
-![Sales Workspace showing the Matrice 400 specifications beside a saved consultation about maximum transmission range](./docs/images/workspace.png)
+**Business goals**
+
+- **Respond to customers faster.** Look up specifications and technical limits with a question in plain language.
+- **Reduce repeat questions to R&D.** Give sales staff direct access to technical information they can verify in the documentation.
+- **Support product selection.** Compare models, specifications and the conditions under which each product can be used.
+- **Reduce the risk of incorrect answers.** Use versioned documents and verifiable citations to avoid relying on outdated information or confusing one model’s specifications with another’s.
+
+Development and testing used DJI’s publicly available technical documentation for industrial drones and docking stations. These documents present retrieval challenges such as Chinese and English technical terms, complex tables, similar model names and firmware version numbers.
+
+This independently developed, single-user prototype has yet to be deployed in an enterprise setting. The test knowledge base is used only for local validation and is excluded from the repository.
+
+![Technical presales consultation workspace](./docs/images/workspace.png)
 
 ## Key Features
 
