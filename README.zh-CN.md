@@ -1,109 +1,83 @@
-# Knowledge Workspace 中文指南
+# Knowledge Workspace
 
-[项目首页](./README.md) · [English](./README.en.md) · [架构设计](#架构设计) · [本地启动](#本地启动)
+[English](./README.en.md) · [项目首页](./README.md) · [开发验证记录](./docs/STATUS.md)
 
-Knowledge Workspace 是一个单用户知识库。你可以导入手册、规格页和笔记，向 Copilot 提问，再从回答中的引用回到对应版本的原文。如果想了解某个段落为什么被找到，可以在检索实验室单独运行同一个问题。
+## 项目概览
 
-## 从资料到回答
+Knowledge Workspace 是面向技术文档的单用户检索增强生成（RAG）应用。来源、阅读器和对话并排展示，方便读者回到支撑回答的文档版本核对原文。下图是 Matrice 400 的装箱清单。Copilot 可以引用文字中的发货说明。物品名称和数量只能从插图辨认时，读者可以直接查看旁边的 PDF 原页。
 
-![工作区左侧列出已导入的来源，中间打开 Matrice 400 快速入门指南的装箱清单原页，右侧是已有的中文问答](./docs/images/workspace.png)
+![Matrice 400 资料库，装箱清单的 PDF 原页与询问箱内物品的对话并排展示](./docs/images/workspace.png)
 
-图中的装箱清单用插图展示物品。工作区把 PDF 原页和对话并排放置，方便在提取的文字不足以列出所有物品时，直接核对插图。
+## 核心功能
 
-- **管理来源**　上传 PDF、DOCX、PPTX、XLSX、Markdown 或 TXT，也可以导入静态网页或 PDF 链接。来源列表显示原始文件名或网址、上传日期。导入进度显示处理阶段，重复内容会被识别，更新资料时可保留旧版本。
-- **阅读文档**　在原件、带目录的 Markdown 和分块视图之间切换，查看同一段内容在原文和索引中的样子。PDF 原页保留插图，索引保留可读文字、图注、表格和来源位置。
-- **使用 Copilot**　下拉菜单切换已有对话，「新建会话」另开会话。每轮可以选择模型，并在「智能体活动」中查看实际使用的模型、工具调用和检索证据。界面支持简体中文和英文，浏览器会记住选择，资料与消息保留原文。
+- **带版本的来源管理。** 支持 PDF、DOCX、PPTX、XLSX、Markdown、TXT，以及静态网页或 PDF 链接。可以查看导入进度、识别重复内容，并在更新时保留历史版本。
+- **文档阅读与问答。** 同一份资料可以查看 PDF 原页、Markdown 目录和索引分块。打开引用即可看到完整段落、章节路径和版本。工作区支持恢复会话、逐轮选择模型、查看工具调用记录，以及切换中英文界面。
+- **检索实验室。** 可预览分块，为选定版本构建实验索引，并按排名、耗时和上下文 token 数比较关键词、语义与混合检索。每个实验在同一 Qdrant 服务里使用独立集合，复用原件、Markdown 和 SQLite 数据库。主页继续使用活动生产索引。
 
-### 核对一条引用
+下图的引用把数值与测试条件保存在同一段落。`matrice-400/specs · v1` 给出的图传距离是在无干扰、无遮挡条件下测得的，FCC 为 40 公里，CE/SRRC/MIC 为 20 公里。
 
-在已有回答中打开图传规格的引用，可以看到文档 `matrice-400/specs · v1`、章节路径和完整分块。这样可以一并读到距离和适用条件。在无干扰、无遮挡时，FCC 对应 40 公里，CE/SRRC/MIC 对应 20 公里。引用卡和分块查看器显示同一份文本。若旧索引的分块已被替换，历史引用仍可显示已校验的引文。
+<img src="./docs/images/citation.png" width="540" alt="Matrice 400 规格引用卡，显示文档版本、图传章节、测试条件及不同标准下的距离">
 
-<img src="./docs/images/citation.png" width="540" alt="图传规格引用卡，显示文档版本、章节路径及不同标准下的最大信号有效距离">
+## 架构与设计决策
 
-### 复现一次检索
+Next.js 和 React 通过 REST 调用 FastAPI，CopilotKit 通过 AG-UI 接收智能体事件流。后台任务保存原件并生成作为原文依据的 Markdown。PDF 和 Office 文件由 Docling 解析，扫描 PDF 可用 RapidOCR 识别文字。SQLite 记录文档、版本、任务、会话和运行轨迹，Qdrant 存储可重建的分块索引。LlamaIndex FunctionAgent 通过 OpenRouter 调用生成模型。[技术栈](./TECH_STACK.md)
 
-在检索实验室中选中 `matrice-400/specs · v1`，输入「最大信号有效距离（无干扰、无遮挡）」，选择混合检索并将「返回数量 (Top-k)」设为 3。这次实际查询返回了三个分块，排在首位的正是上图的图传段落。切换到关键词或语义检索，可以对照排名、耗时和上下文 token 数。实验室也支持预览分块和建立实验索引。
+1. **以文档为中心的检索。** 早期方案依赖产品注册表（Product Registry），回答前常要先查产品、再查文档。一次导入因产品 ID 尚未注册而失败，注册后才成功。现在每轮开始时直接给模型活动文档的标题清单，五个工具接受可读标题、章节路径或证据标签。索引分块自带文档标题、章节路径和正文，首次检索就能辨认来源。对照实验中，询问资料库有哪些文件时，模型无需调用工具就列出了全部三份文档。
+2. **混合检索。** Qwen3 稠密向量按语义查找不同措辞或语言表达的内容。最初的 BM25 测试漏掉了「充电」，查询 `V13.01.00.10` 时还命中了相近固件版本。现在，稀疏编码器对文档和查询使用相同规则，将连续汉字切成重叠的双字组合（bigram），并将该固件标识归一化为 `V13_01_00_10`。混合模式用 Qdrant 的倒数排名融合（RRF）合并稠密与稀疏两路结果。实验室也可以单独运行其中一路。[查询实现](./backend/retrieval/search.py)
+3. **智能体按需检索。** 查一个规格值通常只需搜索分块。要列全一组参数，智能体可以从命中结果或 `outline` 取得章节路径，再用 `read_section` 按原文顺序读取。命中段落在中途截断时，`expand` 按证据标签取同一版本的相邻分块。用户明确要求通读文档时，可用 `read_document` 分页读取。[文档工具](./backend/agent/tools.py)
+4. **检索预算控制。** 早期运行已有证据，却可能在作答前耗尽预算。现在，执行满 10 次工具调用、已接纳证据达到 16,000 tokens，或下一条结果将超出该上限时，都会停止检索。开始检索后，120 秒总时限中的最后 24 秒留给作答。触限时，模型用已接纳的证据进行一次禁用工具的生成。无法给出可验证回答时，应用会说明证据不足。[运行流程](./backend/agent/workflow.py)
+5. **版本感知检索。** 每轮开始时，快照固定物理索引集合、可用文档版本和各文档的活动版本。主页按快照中的活动版本检索。后端从该版本的 Markdown 还原带来源定位的段落，再用本轮证据逐字校验引文。通过校验的引用会保留版本和可用的原文位置。将实验参数应用到生产时，系统在独立集合中为所有就绪及归档版本重建索引，验证通过后才切换生产别名。发布失败时可恢复原指向。[运行快照](./backend/retrieval/scope.py) · [引用校验](./backend/agent/citations.py) · [索引发布](./backend/ingestion/pipeline.py)
+
+## 评估与优化
+
+2026 年 12 月 11 日的对照实验使用三份 DJI 官方网页，两组索引的源文件字节和 Markdown 正文逐一相同。Fixed Top-5 复用 Document-centric 索引，每题执行一次固定混合检索，再调用一次禁用工具的模型。两种 Agent 都使用 `deepseek/deepseek-v4.1-flash-1017` 和相同预算。Q1–Q9 每题新开会话，Q10 只比较两种 Agent 在同一会话中的两轮追问。[实验语料](./eval/corpus.toml) · [测量记录与逐题结果](./docs/STATUS.md#phase-4d-step-7-measured-comparison-2026-12-11)
+
+| 题组 | 方法 | 交付回答轮数 | 工具调用 | 模型调用 | 输入 / 输出 tokens | 已知成本（美元） | 总耗时 / 中位耗时（秒） |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Q1–Q9 | Fixed Top-5 | 9/9 | 0 | 9 | 7,790 / 3,046 | 0.00186988 | 22.49 / 2.74 |
+| Q1–Q9 | Original Agent | 6/9 | 35 | 31 | 156,689 / 5,705 | 0.01494455 | 73.39 / 7.43 |
+| Q1–Q9 | Document-centric Agent | 8/9 | 20 | 20 | 43,435 / 4,088 | 0.00417250 | 34.45 / 3.23 |
+| Q10 | Original Agent | 2/2 | 9 | 8 | 34,880 / 1,472 | 0.00313024 | 18.00 / 9.00 |
+| Q10 | Document-centric Agent | 2/2 | 2 | 4 | 7,359 / 450 | 0.00047764 | 6.21 / 3.10 |
+
+在 Q1–Q9 上，Document-centric Agent 比 Original Agent 少调用模型 11 次、少调用工具 15 次，已记录的输入 tokens 减少 72.3%，已知成本降低 72.1%，总耗时从 73.39 秒降至 34.45 秒。汇总包含失败轮次。耗时包括 HTTP 请求、响应处理和读取运行记录。Original Agent 在这组的 31 次模型调用中有 30 次返回了用量和费用，其余各组的记录完整。
+
+**如何解读。** 「交付回答」只统计该轮是否返回了回答。要求列出完整图传章节时，Fixed Top-5 返回了部分内容，两种 Agent 都读取了章节并列全八组参数。Document-centric Agent 也曾用中文回答英文问题，并在 Q9 触及工具上限。每个适用场景只运行一次，当时尚无正式的逐题评分，而且产品处理、提示词、工具和分块输入同时改变。这组样本无法给出准确率、普遍的提速幅度或某项改动的独立贡献。
+
+| 工程验证 | 实测结果 |
+| --- | --- |
+| 含大量图片的 PDF | 八页快速入门指南含 53 张 Base64 编码图片，最初生成 **1,891 个分块**。在分词前剔除图片编码，保留文字、图注和来源位置后，降至 **48 个分块**。全部 48 条引用均通过原 Markdown 校验，其中 10 个表格分块分别记录表头和数据行的位置。重建前后 PDF 与原 Markdown 的哈希均一致。[图片索引审计](./docs/STATUS.md#document-centric-image-indexing-2026-12-12) |
+| 稀疏检索与索引恢复 | 重新打开含六个版本的旧 BM25 测试库时，系统触发隔离重建。「充电」恢复命中，精确固件版本查询只返回目标文件。六份原件和六份 Markdown 的哈希全部一致。另一次人为注入的发布失败验证了别名回滚和重试。[重建记录](./docs/STATUS.md#phase-2-final-acceptance-matrix) · [发布验证](./docs/STATUS.md#phase-5-step-3-2026-12-10) |
+| 触及工具上限后作答 | 在之后的一次实机回放中，GLM 用满十次工具调用，随后利用预留的最终调用，在 40.6 秒内返回了带四条已验证引用的回答，并指出哪些装箱信息需要查看插图。这次回放单独记录，不计入上方对照数据。[回放记录](./docs/STATUS.md#phase-5d-live-replay-and-illustration-handling-2026-12-12) |
 
 <details>
-<summary>查看这次检索的设置和首条结果</summary>
+<summary>查看 Matrice 400 图传距离查询的真实检索结果</summary>
 
-![检索实验室中限定规格文档版本，使用混合检索查询最大信号有效距离，首条结果包含 FCC 和 CE 的距离](./docs/images/retrieval-lab.png)
+对同一版本的浏览器实测中，三种模式均将图传段落排在第一。从语义切换到关键词检索并重新提交后，第二、三名交换了位置。
+
+![检索实验室限定 Matrice 400 规格版本，混合检索将图传段落排在第一](./docs/images/retrieval-lab.png)
 
 </details>
 
-## 架构设计
+## 快速启动
 
-| 环节 | 实现 |
-| --- | --- |
-| 工作区 | Next.js 和 React 提供来源、阅读器和对话界面。普通操作通过 REST 访问 FastAPI，CopilotKit 通过 AG-UI 接收回答和工具事件。 |
-| 导入与存储 | 后台任务保存原件，将其解析为 Markdown。PDF 和 Office 文件用 Docling 解析，扫描件可用 RapidOCR 识别。原件和 Markdown 分别保存在 `data/original/` 和 `data/parsed/`，SQLite 的 `data/app.db` 记录文档版本、任务、对话和运行记录。 |
-| 索引与检索 | 按 Markdown 章节和句子分块，保留文档标题、章节路径和正文。内嵌图片的编码在索引前移除。Qdrant 存放 Qwen3 语义向量和 BM25 稀疏向量，默认以倒数排名融合（RRF）合并两路结果。 |
-| 回答与引用 | LlamaIndex 的 FunctionAgent 通过 OpenRouter 调用模型。它可搜索当前版本、浏览目录、读取章节或文档、展开相邻分块。后端用本轮取得的证据逐字校验引文，并记录版本和来源位置。 |
-
-每个问题有独立的工具调用、证据 token 和时间预算。达到检索上限时，Copilot 会用已取得的证据整理回答，证据不足时说明缺口。模型、检索默认值和预算见[应用配置](./config.yaml)，依赖版本见[技术栈](./TECH_STACK.md)。
-
-## 本地启动
-
-**本机已有 Matrice 400 资料库**可直接打开[现有工作区](http://127.0.0.1:3015/workspace)。它使用独立的数据目录和索引。新安装请按下列步骤启动，默认工作区端口为 3000。
-
-### 新安装
-
-准备 Python 3.12.16、uv 0.13.8、Node.js 22.14.0、pnpm 10.6.4 和带 Compose 的 Docker。以下命令在仓库根目录运行。
+准备 Python 3.12.16、uv 0.13.8、Node.js 22.14.0、pnpm 10.6.4 和带 Compose 的 Docker。在仓库根目录安装依赖并启动 Qdrant。
 
 ```sh
 uv sync --locked
 pnpm --dir frontend install --frozen-lockfile
 test -f .env || cp .env.example .env
+docker compose up -d qdrant
 ```
 
-要使用对话，在根目录的 `.env` 中填写 `OPENROUTER_API_KEY` 和支持工具调用的 `MODEL_NAME`。留空也可使用导入、阅读和检索。首次索引需要下载约 1.2 GB 的 Qwen3 嵌入模型，解析 PDF 或 Office 文件还可能下载 Docling 和 OCR 模型。
-
-在第一个终端启动 Qdrant 和 API。
+要使用对话，在根目录的 `.env` 中填写 `OPENROUTER_API_KEY` 和支持工具调用的 `MODEL_NAME`。留空也可使用导入、阅读和检索。分别在两个终端从仓库根目录启动 API 和前端。
 
 ```sh
-docker compose up -d qdrant
 uv run --locked uvicorn backend.main:app --reload
 ```
 
-在第二个终端启动前端。
-
 ```sh
-WORKSPACE_BACKEND_URL=http://127.0.0.1:8000 pnpm --dir frontend dev
+pnpm --dir frontend dev
 ```
 
-打开[本地工作区](http://127.0.0.1:3000/workspace)，导入一份文件，等导入任务完成后即可查看分块或提问。可通过[健康检查](http://127.0.0.1:8000/health)查看服务状态，或浏览 [API 文档](http://127.0.0.1:8000/docs)。
-
-<details>
-<summary>重启本机已有的 Matrice 400 资料库</summary>
-
-这套实例使用相邻工作树 `../knowledge-workspace-4d/data-4d/` 中的文件、SQLite 数据库和 Qdrant 存储。若服务已停止，分别在三个终端执行以下命令。每个终端都从主仓库根目录开始。
-
-**1. Qdrant**（HTTP 端口 16333）
-
-```sh
-cd ../knowledge-workspace-4d/data-4d/qdrant-service
-QDRANT__SERVICE__HOST=127.0.0.1 QDRANT__SERVICE__HTTP_PORT=16333 \
-QDRANT__SERVICE__GRPC_PORT=16334 QDRANT__TELEMETRY_DISABLED=true ./qdrant
-```
-
-**2. FastAPI**（端口 8015，使用本机已有的模型缓存和主仓库的对话配置）
-
-```sh
-cd ../knowledge-workspace-4d
-NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1 \
-HF_HUB_OFFLINE=1 FASTEMBED_CACHE_PATH="$HOME/.cache/fastembed" \
-UV_PROJECT_ENVIRONMENT=../knowledge-workspace/.venv \
-EVAL_ARM=document EVAL_DATA_DIR=data-4d EVAL_DB=data-4d/app.db \
-EVAL_COLLECTION=test_4d_document EVAL_PORT=8015 EVAL_SETTINGS_ROOT=../knowledge-workspace \
-EVAL_QDRANT_URL=http://127.0.0.1:16333 uv run --locked python eval/server.py
-```
-
-**3. 前端**（端口 3015，使用主仓库的前端构建）
-
-首次运行 `start` 前先执行 `pnpm --dir frontend build`。
-
-```sh
-WORKSPACE_BACKEND_URL=http://127.0.0.1:8015 pnpm --dir frontend start -p 3015
-```
-
-</details>
+打开[工作区](http://127.0.0.1:3000/workspace)并导入一份文档。首次索引会下载约 1.2 GB 的嵌入模型。已有 Matrice 400 资料库的启动和恢复步骤见[本机运行指南](./docs/local-workspace.md)。

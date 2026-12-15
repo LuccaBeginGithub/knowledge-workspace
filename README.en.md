@@ -1,109 +1,83 @@
 # Knowledge Workspace
 
-[Project home](./README.md) · [简体中文](./README.zh-CN.md) · [Architecture](#architecture) · [Run locally](#run-locally)
+[简体中文](./README.zh-CN.md) · [Project home](./README.md) · [Development status](./docs/STATUS.md)
 
-Knowledge Workspace is a single-user knowledge base for manuals, web pages and notes. Ask Copilot a question, then open a citation to check the passage in the document version it used. To see how that passage was found, run the same query in the Retrieval Lab.
+## Overview
 
-## From sources to answers
+Knowledge Workspace is a single-user retrieval-augmented generation (RAG) application for technical documents. It keeps the source, reader and conversation side by side so a reader can check an answer against the document version that supports it. In the Matrice 400 example below, the packing list identifies items through illustrations. Copilot can cite the shipping note and point the reader to the original PDF for item names and quantities the extracted text cannot establish.
 
-![The workspace lists imported sources on the left, displays the Matrice 400 Quick Start Guide packing list in the center, and shows a saved conversation in Chinese on the right](./docs/images/workspace.png)
+![The Matrice 400 packing-list illustration beside the library and a conversation about what is in the box](./docs/images/workspace.png)
 
-The packing list in this guide uses illustrations to identify the items. With the original PDF beside the conversation, you can check those illustrations when the extracted text alone cannot identify every item.
+## Key Features
 
-- **Manage sources.** Import PDF, DOCX, PPTX, XLSX, Markdown and TXT files, or supply a URL for a static web page or PDF. The source list shows the original filename or URL and upload date. Upload Progress tracks each import. Duplicate content is detected, and updated documents can retain earlier versions.
-- **Read documents.** Switch between the original, the parsed Markdown with its outline, and the indexed chunks. The original PDF preserves the illustrations. The index retains readable text, captions, tables and source locations.
-- **Ask Copilot.** Use the conversation dropdown to reopen a chat or **New Chat** to start one. Choose a model for each turn, then open **Agent activity** to inspect the model used, tool calls and retrieved evidence. The browser remembers your choice of English or Simplified Chinese. Documents and messages stay in their original language.
+- **Versioned source library.** Import PDF, DOCX, PPTX, XLSX, Markdown, TXT or a static web page or PDF URL. Track import progress, detect duplicates and keep earlier versions alongside the active one.
+- **Document reader and Copilot.** Inspect original PDF pages, Markdown outlines and indexed chunks. Open a citation to see the complete passage with its heading and version. Saved conversations, per-turn model selection, tool traces and a Chinese/English interface support review.
+- **Retrieval Lab.** Preview chunking, build an experimental index for selected versions, and compare keyword, semantic or hybrid results by rank, latency and context tokens. Each experiment gets a separate Qdrant collection and reuses the same originals, Markdown and SQLite database. The workspace continues to use the active production index.
 
-### Check a citation
+The citation below keeps the test conditions with the numbers. In `matrice-400/specs · v1`, the unobstructed, interference-free transmission range is 40 km under FCC and 20 km under CE/SRRC/MIC.
 
-Opening the transmission-range citation shows the document `matrice-400/specs · v1`, its heading path and the full chunk. The passage gives both the test conditions and the regional limits. With no interference or obstructions, it lists 40 km for FCC and 20 km for CE/SRRC/MIC. The citation card and Chunk Viewer display the same stored text. If an older chunk has been replaced, its citation can still show the saved, validated quotation.
+<img src="./docs/images/citation.png" width="540" alt="Citation showing the Matrice 400 specifications version, transmission heading, test conditions and regional range limits">
 
-<img src="./docs/images/citation.png" width="540" alt="Citation card with the document version, heading path and transmission distances for each regional standard">
+## Architecture & Design Decisions
 
-### Reproduce a search
+Next.js and React call FastAPI over REST. CopilotKit streams agent events over AG-UI. A background worker saves originals and produces canonical Markdown, using Docling for PDF and Office files and RapidOCR for scanned PDF text. SQLite tracks documents, versions, jobs, conversations and traces. Qdrant holds the derived chunk index. A LlamaIndex FunctionAgent uses OpenRouter for generation. [Tech stack](./TECH_STACK.md)
 
-In the Retrieval Lab, select `matrice-400/specs · v1`, enter the source heading `最大信号有效距离（无干扰、无遮挡）`, choose Hybrid and set **Top-k** to 3. This search returned three chunks. The transmission passage shown above ranked first. Switch to keyword or semantic search to compare the rankings, latency and context tokens. The lab also lets you preview chunking settings and build experimental indexes.
+1. **Document-centric retrieval.** The earlier design required product registration and product/document lookups. In one import, an unregistered product ID blocked a valid source until the product was registered. The current agent receives the active document titles up front. Five tools accept readable titles, heading paths or evidence labels. Each indexed chunk carries its document title, heading path and body, so the model can identify its source on the first search. In the measured inventory question it listed all three documents with zero tool calls.
+2. **Hybrid retrieval.** Dense search uses Qwen3 embeddings for meaning across wording and languages. The initial BM25 fixture missed `充电` and also retrieved a neighboring firmware version for `V13.01.00.10`. The sparse encoder now applies overlapping Chinese character bigrams and normalizes that identifier to `V13_01_00_10` in documents and queries. Hybrid search merges dense and sparse rankings using Qdrant’s reciprocal rank fusion (RRF). The Lab can query either branch alone. [Query implementation](./backend/retrieval/search.py)
+3. **Agentic retrieval.** A chunk search can answer a single specification question. For a whole parameter group, the agent can take a heading path from search or `outline` and use `read_section` to read it in source order. When a hit ends mid-passage, `expand` uses its evidence label to fetch neighboring chunks from the same version. An explicit whole-document request can use the paginated `read_document`. [Document tools](./backend/agent/tools.py)
+4. **Retrieval budget control.** Early runs could exhaust their budget after collecting evidence and deliver no answer. Retrieval now closes after 10 tool calls, at 16,000 admitted evidence tokens, or before accepting a result that would exceed that cap. Once retrieval starts, the last 24 seconds of the 120-second deadline are reserved for answering. On exhaustion the model gets one tool-free call with the admitted evidence. If it cannot produce a verifiable answer, the application reports the evidence gap. [Run workflow](./backend/agent/workflow.py)
+5. **Version-aware retrieval.** At run start a snapshot captures the physical collection, eligible document versions and active version pointers. Workspace search uses those active versions. The backend recovers anchored passages from that version’s Markdown and checks quotations against evidence from the current turn. Verified citations carry the version and available source spans. Applying an experiment’s settings rebuilds all ready and archived versions in a separate production collection. Validation precedes the production alias switch, and a failed publication can restore the previous target. [Run scope](./backend/retrieval/scope.py) · [Citation validation](./backend/agent/citations.py) · [Index publication](./backend/ingestion/pipeline.py)
+
+## Evaluation & Optimization
+
+The December 11, 2026 comparison used three official DJI pages with matching source bytes and Markdown bodies. Fixed Top-5 did one hybrid retrieval and one tool-free completion per question, using the Document-centric index. Both agents used `deepseek/deepseek-v4.1-flash-1017` with the same budgets. Q1–Q9 each began a fresh conversation. Q10 tested a two-turn follow-up for the agents only. [Corpus](./eval/corpus.toml) · [Recorded comparison and per-question outcomes](./docs/STATUS.md#phase-4d-step-7-measured-comparison-2026-12-11)
+
+| Cases | Method | Answers delivered | Tool calls | Model calls | Input / output tokens | Known cost (USD) | Total / median latency (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Q1–Q9 | Fixed Top-5 | 9/9 | 0 | 9 | 7,790 / 3,046 | 0.00186988 | 22.49 / 2.74 |
+| Q1–Q9 | Original Agent | 6/9 | 35 | 31 | 156,689 / 5,705 | 0.01494455 | 73.39 / 7.43 |
+| Q1–Q9 | Document-centric Agent | 8/9 | 20 | 20 | 43,435 / 4,088 | 0.00417250 | 34.45 / 3.23 |
+| Q10 | Original Agent | 2/2 | 9 | 8 | 34,880 / 1,472 | 0.00313024 | 18.00 / 9.00 |
+| Q10 | Document-centric Agent | 2/2 | 2 | 4 | 7,359 / 450 | 0.00047764 | 6.21 / 3.10 |
+
+On Q1–Q9 the Document-centric Agent used 11 fewer model calls and 15 fewer tool calls than the Original Agent. Recorded input tokens fell 72.3%, known cost fell 72.1%, and total latency fell from 73.39 to 34.45 seconds. The totals include failed turns. Latency includes the HTTP request, response handling and retrieval of the run record. The provider returned usage and cost for 30 of the Original Agent’s 31 calls in this group and for every other measured call.
+
+**What the comparison establishes.** “Delivered” counts turns that produced an answer. For the full transmission section, Fixed Top-5 delivered a partial answer, while both agents read the section and returned all eight parameter groups. The Document-centric Agent answered one English question in Chinese and hit the tool limit on Q9. Each eligible case ran once, formal answer grades were pending, and the prompt, tools, product handling and chunk inputs changed together. The sample cannot establish accuracy, a general speedup or the contribution of any one change.
+
+| Engineering check | Observed result |
+| --- | --- |
+| Image-heavy PDF | 53 Base64-encoded images in an eight-page guide produced **1,891 chunks**. Removing image bytes before tokenization while retaining text, captions and source locations reduced this to **48**. All 48 citations validated against the original Markdown, including ten table chunks with separate header and row spans. The PDF and canonical Markdown hashes matched before and after. [Image indexing audit](./docs/STATUS.md#document-centric-image-indexing-2026-12-12) |
+| Sparse retrieval and index recovery | Reopening a six-version fixture with a legacy BM25 policy triggered an isolated rebuild. The rebuilt index recovered the missing Chinese match and returned only the intended firmware file for the exact version query. All 12 source and Markdown hashes matched. A separate forced publication failure verified alias rollback and retry. [Rebuild record](./docs/STATUS.md#phase-2-final-acceptance-matrix) · [Publication checks](./docs/STATUS.md#phase-5-step-3-2026-12-10) |
+| Finishing at the tool limit | In a later live replay, GLM reached ten tool calls, used the reserved final call, and delivered four verified citations in 40.6 seconds. It identified the packing-list details that required the illustration. This replay followed the benchmark and is separate from its totals. [Replay record](./docs/STATUS.md#phase-5d-live-replay-and-illustration-handling-2026-12-12) |
 
 <details>
-<summary>View the search settings and first result</summary>
+<summary>Real Retrieval Lab result for the Matrice 400 range query</summary>
 
-![Retrieval Lab scoped to the specifications document, with a hybrid search ranking the FCC and CE transmission distances first](./docs/images/retrieval-lab.png)
+In a browser check on the same version, each mode ranked the transmission passage first. Switching from semantic to keyword search and submitting again swapped the second and third results.
+
+![Hybrid search scoped to the Matrice 400 specifications, with the transmission passage ranked first](./docs/images/retrieval-lab.png)
 
 </details>
 
-## Architecture
+## Quick Start
 
-| Stage | Implementation |
-| --- | --- |
-| Workspace | Next.js and React render the sources, reader and conversation panes. Workspace actions reach FastAPI over REST. CopilotKit receives streamed answers and tool events over AG-UI. |
-| Ingestion and storage | A background worker saves originals and parses them to Markdown. Docling handles PDFs and Office files, with RapidOCR for scanned text. Originals and Markdown live in `data/original/` and `data/parsed/`. SQLite stores document versions, jobs, conversations and run records in `data/app.db`. |
-| Indexing and retrieval | The indexer splits Markdown by heading and sentence, keeping the document title, heading path and body together. It removes embedded image data before indexing. Qdrant stores Qwen3 dense vectors and BM25 sparse vectors. Hybrid search combines their rankings with reciprocal rank fusion (RRF). |
-| Answers and citations | A LlamaIndex FunctionAgent calls a model through OpenRouter. It can search active document versions, inspect an outline, read a section or document, and expand neighboring chunks. The backend checks each quoted passage against evidence from that turn and records its version and source location. |
-
-Each question has its own tool-call, evidence-token and time budgets. When retrieval reaches a limit, Copilot uses the evidence gathered so far to answer or explain what it could not verify. See the [application configuration](./config.yaml) for model choices, retrieval defaults and budgets, and the [tech stack](./TECH_STACK.md) for dependency versions.
-
-## Run locally
-
-**If this machine already has the Matrice 400 library**, open the [existing workspace](http://127.0.0.1:3015/workspace). It uses its own data directory and index. For a fresh installation, follow the steps below to start a workspace on port 3000.
-
-### Fresh installation
-
-Install Python 3.12.16, uv 0.13.8, Node.js 22.14.0, pnpm 10.6.4 and Docker with Compose. Run the following commands from the repository root.
+Use Python 3.12.16, uv 0.13.8, Node.js 22.14.0, pnpm 10.6.4 and Docker with Compose. From the repository root, install the dependencies and start Qdrant.
 
 ```sh
 uv sync --locked
 pnpm --dir frontend install --frozen-lockfile
 test -f .env || cp .env.example .env
+docker compose up -d qdrant
 ```
 
-To enable chat, set `OPENROUTER_API_KEY` and a tool-capable `MODEL_NAME` in the root `.env`. With these fields empty, you can still import, read and search documents. First-time indexing downloads the Qwen3 embedding model (about 1.2 GB). Parsing PDFs or Office files may also download Docling and OCR models.
-
-Start Qdrant and the API in the first terminal.
+For chat, set `OPENROUTER_API_KEY` and a tool-capable `MODEL_NAME` in the root `.env`. Import, reading and retrieval also work with these fields empty. Start the API and frontend in separate terminals from the repository root.
 
 ```sh
-docker compose up -d qdrant
 uv run --locked uvicorn backend.main:app --reload
 ```
 
-Start the frontend in a second terminal.
-
 ```sh
-WORKSPACE_BACKEND_URL=http://127.0.0.1:8000 pnpm --dir frontend dev
+pnpm --dir frontend dev
 ```
 
-Open the [local workspace](http://127.0.0.1:3000/workspace), import a file and wait for its job to finish. You can then inspect its chunks or ask a question. The API also exposes a [health check](http://127.0.0.1:8000/health) and [interactive documentation](http://127.0.0.1:8000/docs).
-
-<details>
-<summary>Restart the existing local Matrice 400 library</summary>
-
-This installation uses the files, SQLite database and Qdrant storage in the adjacent worktree under `../knowledge-workspace-4d/data-4d/`. If its services have stopped, run each block in a separate terminal, starting each one in the main repository root.
-
-**1. Qdrant** (HTTP port 16333)
-
-```sh
-cd ../knowledge-workspace-4d/data-4d/qdrant-service
-QDRANT__SERVICE__HOST=127.0.0.1 QDRANT__SERVICE__HTTP_PORT=16333 \
-QDRANT__SERVICE__GRPC_PORT=16334 QDRANT__TELEMETRY_DISABLED=true ./qdrant
-```
-
-**2. FastAPI** (port 8015, using the existing model cache and the main checkout’s chat settings)
-
-```sh
-cd ../knowledge-workspace-4d
-NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1 \
-HF_HUB_OFFLINE=1 FASTEMBED_CACHE_PATH="$HOME/.cache/fastembed" \
-UV_PROJECT_ENVIRONMENT=../knowledge-workspace/.venv \
-EVAL_ARM=document EVAL_DATA_DIR=data-4d EVAL_DB=data-4d/app.db \
-EVAL_COLLECTION=test_4d_document EVAL_PORT=8015 EVAL_SETTINGS_ROOT=../knowledge-workspace \
-EVAL_QDRANT_URL=http://127.0.0.1:16333 uv run --locked python eval/server.py
-```
-
-**3. Frontend** (port 3015, using the main checkout’s frontend build)
-
-Run `pnpm --dir frontend build` before the first `start`.
-
-```sh
-WORKSPACE_BACKEND_URL=http://127.0.0.1:8015 pnpm --dir frontend start -p 3015
-```
-
-</details>
+Open the [workspace](http://127.0.0.1:3000/workspace) and import a document. First-time indexing downloads the embedding model (about 1.2 GB). For the existing Matrice 400 installation, see the [local workspace runbook](./docs/local-workspace.md).

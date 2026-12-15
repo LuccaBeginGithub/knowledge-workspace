@@ -1,6 +1,6 @@
 # Knowledge Workspace
 
-[中文使用指南](./README.zh-CN.md) · [English guide](./README.en.md)
+[中文项目介绍](./README.zh-CN.md) · [English project overview](./README.en.md)
 
 一个可以对照原文的个人知识库。导入文件或网页，向 Copilot 提问，点击引用查看具体版本和段落。检索实验室可以用同一个问题比较不同的检索方式。
 
