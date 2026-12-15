@@ -1,36 +1,53 @@
-# Knowledge Workspace
+# Knowledge Workspace — AI Sales Copilot for Industrial Products
 
 [简体中文](./README.zh-CN.md) · [Project home](./README.md) · [Development status](./docs/STATUS.md)
 
 ## Overview
 
-Knowledge Workspace is a single-user retrieval-augmented generation (RAG) application for technical documents. It keeps the source, reader and conversation side by side so a reader can check an answer against the document version that supports it. In the Matrice 400 example below, the packing list identifies items through illustrations. Copilot can cite the shipping note and point the reader to the original PDF for item names and quantities the extracted text cannot establish.
+A customer asks how far a product can transmit. The answer depends on the model, regional standard and test conditions. Sales staff often have to search manuals, specifications and earlier releases, or ask engineering to check the same details again. Technical Sales Copilot uses agentic retrieval over the team’s product documents to shorten that search, reduce repeated requests to engineering and support presales product selection. Versioned citations let the reader check the specification before passing it on to a customer.
 
-![The Matrice 400 packing-list illustration beside the library and a conversation about what is in the box](./docs/images/workspace.png)
+This is an independently developed, single-user prototype. Evaluation has been local, with no deployment in an enterprise sales team. The screenshots and measurements use public DJI industrial product documentation. Tests covered Matrice and Dock 2 specifications, the Matrice 400 quick-start guide and FAQ, and Matrice 4 Series release notes and known issues. They exercise mixed Chinese and English terminology, similar model names, firmware identifiers, cross-page tables, PDF illustrations and changing document versions. The repository includes the test URLs and scripts. The local library is excluded, so each new installation starts empty. [Reader checks](./docs/STATUS.md#phase-0-step-2-resumed-2026-12-08) · [Version checks](./docs/STATUS.md#phase-3-version-retrieval-revision-implementation-2026-12-10)
+
+![Sales Workspace showing the Matrice 400 specifications beside a saved consultation about maximum transmission range](./docs/images/workspace.png)
 
 ## Key Features
 
-- **Versioned source library.** Import PDF, DOCX, PPTX, XLSX, Markdown, TXT or a static web page or PDF URL. Track import progress, detect duplicates and keep earlier versions alongside the active one.
-- **Document reader and Copilot.** Inspect original PDF pages, Markdown outlines and indexed chunks. Open a citation to see the complete passage with its heading and version. Saved conversations, per-turn model selection, tool traces and a Chinese/English interface support review.
-- **Retrieval Lab.** Preview chunking, build an experimental index for selected versions, and compare keyword, semantic or hybrid results by rank, latency and context tokens. Each experiment gets a separate Qdrant collection and reuses the same originals, Markdown and SQLite database. The workspace continues to use the active production index.
+- **Product Knowledge** imports PDF, DOCX, PPTX, XLSX, Markdown, TXT and static web or PDF URLs. Import Progress tracks jobs. The library detects duplicates and retains earlier versions.
+- **Technical Copilot and Document Viewer** put the customer’s question beside original pages, Markdown and indexed passages. Check a parameter and its operating limits, compare models, or inspect revisions in the version list. Agent Activity shows the tools and evidence behind a turn. The interface supports English and Simplified Chinese.
+- **Retrieval Lab** previews chunking and compares semantic, keyword and hybrid results by rank, latency and context tokens on selected document versions.
 
-The citation below keeps the test conditions with the numbers. In `matrice-400/specs · v1`, the unobstructed, interference-free transmission range is 40 km under FCC and 20 km under CE/SRRC/MIC.
+For the unobstructed, interference-free range in `matrice-400/specs · v1`, the citation preserves both regional values with their conditions (40 km under FCC and 20 km under CE/SRRC/MIC).
 
-<img src="./docs/images/citation.png" width="540" alt="Citation showing the Matrice 400 specifications version, transmission heading, test conditions and regional range limits">
+<img src="./docs/images/citation.png" width="540" alt="Versioned Matrice 400 citation with the transmission heading, regional distances and test conditions">
 
 ## Architecture & Design Decisions
 
-Next.js and React call FastAPI over REST. CopilotKit streams agent events over AG-UI. A background worker saves originals and produces canonical Markdown, using Docling for PDF and Office files and RapidOCR for scanned PDF text. SQLite tracks documents, versions, jobs, conversations and traces. Qdrant holds the derived chunk index. A LlamaIndex FunctionAgent uses OpenRouter for generation. [Tech stack](./TECH_STACK.md)
+The import worker produces canonical Markdown using Docling for PDF and Office documents and RapidOCR for scanned PDF text. The document index can be rebuilt from those files. At query time the frontend uses REST for document views and CopilotKit/AG-UI to stream the agent’s response. [Tech stack](./TECH_STACK.md)
 
-1. **Document-centric retrieval.** The earlier design required product registration and product/document lookups. In one import, an unregistered product ID blocked a valid source until the product was registered. The current agent receives the active document titles up front. Five tools accept readable titles, heading paths or evidence labels. Each indexed chunk carries its document title, heading path and body, so the model can identify its source on the first search. In the measured inventory question it listed all three documents with zero tool calls.
-2. **Hybrid retrieval.** Dense search uses Qwen3 embeddings for meaning across wording and languages. The initial BM25 fixture missed `充电` and also retrieved a neighboring firmware version for `V13.01.00.10`. The sparse encoder now applies overlapping Chinese character bigrams and normalizes that identifier to `V13_01_00_10` in documents and queries. Hybrid search merges dense and sparse rankings using Qdrant’s reciprocal rank fusion (RRF). The Lab can query either branch alone. [Query implementation](./backend/retrieval/search.py)
-3. **Agentic retrieval.** A chunk search can answer a single specification question. For a whole parameter group, the agent can take a heading path from search or `outline` and use `read_section` to read it in source order. When a hit ends mid-passage, `expand` uses its evidence label to fetch neighboring chunks from the same version. An explicit whole-document request can use the paginated `read_document`. [Document tools](./backend/agent/tools.py)
-4. **Retrieval budget control.** Early runs could exhaust their budget after collecting evidence and deliver no answer. Retrieval now closes after 10 tool calls, at 16,000 admitted evidence tokens, or before accepting a result that would exceed that cap. Once retrieval starts, the last 24 seconds of the 120-second deadline are reserved for answering. On exhaustion the model gets one tool-free call with the admitted evidence. If it cannot produce a verifiable answer, the application reports the evidence gap. [Run workflow](./backend/agent/workflow.py)
-5. **Version-aware retrieval.** At run start a snapshot captures the physical collection, eligible document versions and active version pointers. Workspace search uses those active versions. The backend recovers anchored passages from that version’s Markdown and checks quotations against evidence from the current turn. Verified citations carry the version and available source spans. Applying an experiment’s settings rebuilds all ready and archived versions in a separate production collection. Validation precedes the production alias switch, and a failed publication can restore the previous target. [Run scope](./backend/retrieval/scope.py) · [Citation validation](./backend/agent/citations.py) · [Index publication](./backend/ingestion/pipeline.py)
+```mermaid
+flowchart LR
+    UI["Sales Workspace / Next.js"] --> API["FastAPI"]
+    API --> W["Import and parse"]
+    W --> F["Files: originals and Markdown"]
+    W -->|Chunks and vectors| Q[(Qdrant)]
+    API -->|Versions, jobs and conversations| S[(SQLite)]
+    W --> S
+    API -->|Chat and run snapshot| A["LlamaIndex FunctionAgent"]
+    A -->|Search / neighbors| Q
+    A -->|Outline / read| F
+    A -->|Generation| M[OpenRouter]
+```
+
+1. **Document-centric retrieval.** An unregistered product ID once blocked an otherwise valid import. Removing the mandatory Product Registry lets a rep add a manual directly. The agent receives active document titles at the start of each turn. Tools accept a title, heading path or evidence label, and each chunk carries its title, heading path and body. A search hit therefore identifies the model’s source without a separate product lookup.
+2. **Hybrid retrieval.** Qwen3 dense vectors help match a customer’s wording to the manual. For exact terms, BM25 uses overlapping Chinese character bigrams and normalizes dotted firmware identifiers such as `V13.01.00.10` to `V13_01_00_10` on both documents and queries. Qdrant combines the dense and sparse rankings with reciprocal rank fusion (RRF). [Search implementation](./backend/retrieval/search.py)
+3. **Agentic retrieval.** `search` locates a single specification. If the operating conditions continue in the next chunk, `expand` fetches neighbors from the same version. For a complete parameter group, `outline` and `read_section` follow the manual’s heading structure and row order. An explicit request to review a whole manual can use the paginated `read_document`. [Document tools](./backend/agent/tools.py)
+4. **Retrieval budget control.** Early runs exhausted their budget with evidence in hand and no answer. Retrieval now stops at ten tool calls or 16,000 admitted evidence tokens, including when the next result would overflow. Once retrieval starts, the final 24 seconds of the 120-second deadline are reserved for answering. On exhaustion, one tool-free model call uses the admitted evidence to answer or identify what remains unverified. [Run workflow](./backend/agent/workflow.py)
+5. **Version-aware retrieval.** Specifications change. Each run snapshots the physical collection, eligible versions and active version pointers. Workspace search uses those active versions. Earlier releases remain available in Document Viewer. The backend recovers anchored passages from the cited version’s Markdown and validates quotations against the current turn’s evidence. [Run scope](./backend/retrieval/scope.py) · [Citation validation](./backend/agent/citations.py)
+6. **Isolated index experiments.** A chunk size that suits a spec sheet may split a manual’s tables. The Lab builds a separate Qdrant collection for selected versions, reusing the originals, Markdown and SQLite database. Promoting a recipe rebuilds all ready and archived versions in a new production collection. Validation precedes the alias switch, and a failed publication can restore the previous target. [Index publication](./backend/ingestion/pipeline.py)
 
 ## Evaluation & Optimization
 
-The December 11, 2026 comparison used three official DJI pages with matching source bytes and Markdown bodies. Fixed Top-5 did one hybrid retrieval and one tool-free completion per question, using the Document-centric index. Both agents used `deepseek/deepseek-v4.1-flash-1017` with the same budgets. Q1–Q9 each began a fresh conversation. Q10 tested a two-turn follow-up for the agents only. [Corpus](./eval/corpus.toml) · [Recorded comparison and per-question outcomes](./docs/STATUS.md#phase-4d-step-7-measured-comparison-2026-12-11)
+The local comparison used three official DJI pages. The two indexes had matching source bytes and Markdown bodies. Fixed Top-5 did one hybrid retrieval and one tool-free completion per question, using the Document-centric index. Both agents used `deepseek/deepseek-v4.1-flash-1017` with the same budgets. Q1–Q9 each began a fresh conversation. Q10 tested a two-turn follow-up for the agents only. [Corpus](./eval/corpus.toml) · [Recorded comparison and per-question outcomes](./docs/STATUS.md#phase-4d-step-7-measured-comparison-2026-12-11)
 
 | Cases | Method | Answers delivered | Tool calls | Model calls | Input / output tokens | Known cost (USD) | Total / median latency (s) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -47,7 +64,8 @@ On Q1–Q9 the Document-centric Agent used 11 fewer model calls and 15 fewer too
 | Engineering check | Observed result |
 | --- | --- |
 | Image-heavy PDF | 53 Base64-encoded images in an eight-page guide produced **1,891 chunks**. Removing image bytes before tokenization while retaining text, captions and source locations reduced this to **48**. All 48 citations validated against the original Markdown, including ten table chunks with separate header and row spans. The PDF and canonical Markdown hashes matched before and after. [Image indexing audit](./docs/STATUS.md#document-centric-image-indexing-2026-12-12) |
-| Sparse retrieval and index recovery | Reopening a six-version fixture with a legacy BM25 policy triggered an isolated rebuild. The rebuilt index recovered the missing Chinese match and returned only the intended firmware file for the exact version query. All 12 source and Markdown hashes matched. A separate forced publication failure verified alias rollback and retry. [Rebuild record](./docs/STATUS.md#phase-2-final-acceptance-matrix) · [Publication checks](./docs/STATUS.md#phase-5-step-3-2026-12-10) |
+| Sparse retrieval and index recovery | Reopening a six-version fixture with a legacy BM25 policy triggered an isolated rebuild. The rebuilt index recovered the missing Chinese match and returned only the intended firmware file for the exact version query. All 12 source and Markdown hashes matched. [Rebuild record](./docs/STATUS.md#phase-2-final-acceptance-matrix) |
+| Version isolation and publication | A forced v3 import failure left v2 active and queryable. Citation checks covered lookups of a chunk from the wrong version. An injected publication failure verified alias rollback and retry. [Version checks](./docs/STATUS.md#phase-2-final-acceptance-matrix) · [Citation checks](./docs/STATUS.md#document-centric-workspace-interface-and-citation-storage-2026-12-12) · [Publication checks](./docs/STATUS.md#phase-5-step-3-2026-12-10) |
 | Finishing at the tool limit | In a later live replay, GLM reached ten tool calls, used the reserved final call, and delivered four verified citations in 40.6 seconds. It identified the packing-list details that required the illustration. This replay followed the benchmark and is separate from its totals. [Replay record](./docs/STATUS.md#phase-5d-live-replay-and-illustration-handling-2026-12-12) |
 
 <details>
@@ -55,7 +73,7 @@ On Q1–Q9 the Document-centric Agent used 11 fewer model calls and 15 fewer too
 
 In a browser check on the same version, each mode ranked the transmission passage first. Switching from semantic to keyword search and submitting again swapped the second and third results.
 
-![Hybrid search scoped to the Matrice 400 specifications, with the transmission passage ranked first](./docs/images/retrieval-lab.png)
+![Sales Copilot Retrieval Lab with hybrid search scoped to the Matrice 400 specifications, with the transmission passage ranked first](./docs/images/retrieval-lab.png)
 
 </details>
 
@@ -80,4 +98,4 @@ uv run --locked uvicorn backend.main:app --reload
 pnpm --dir frontend dev
 ```
 
-Open the [workspace](http://127.0.0.1:3000/workspace) and import a document. First-time indexing downloads the embedding model (about 1.2 GB). For the existing Matrice 400 installation, see the [local workspace runbook](./docs/local-workspace.md).
+Open [Sales Workspace](http://127.0.0.1:3000/workspace) and add your own industrial product manual or specifications URL. First-time indexing downloads the embedding model (about 1.2 GB). Local test installation details are in the [workspace runbook](./docs/local-workspace.md).

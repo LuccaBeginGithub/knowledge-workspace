@@ -1010,3 +1010,13 @@ State: done on the main checkout and the provisioned Document-centric workspace.
 | `uv run --locked python -m unittest discover -s tests` and `pnpm --dir frontend lint` | Both exited 0. All 76 tests passed. |
 
 The first live replay exercised budget exhaustion directly. The second finished before the limit. Tool choices and counts are observations of those runs.
+
+## Technical Sales Copilot interface and repository check, 2026-12-15
+
+The Sales Workspace presents industrial presales questions alongside product documents and versioned evidence. The English and Chinese interfaces use the same four editable starter questions for specifications, model comparisons, operating limits and document revisions. Choosing a question fills the composer for editing.
+
+| Check | Observed result |
+| --- | --- |
+| Playwright, production frontend and local test library | Opened the saved Matrice 400 range conversation and its source in Document Viewer. The citation opened at `matrice-400/specs · v1` with the transmission heading and both regulatory ranges. Semantic, keyword and hybrid search each returned three chunks for the same version-scoped query. The three README screenshots came from this session. |
+| Playwright, language and fresh-install states | Checked both languages, suggestion editing, navigation, reload and a 390-pixel viewport. A separate empty-library fixture with chat unconfigured displayed generic suggestions and a disabled composer. Changing language refreshes the route cache so prefetched pages use the selected browser title. |
+| Repository data | Checked tracked files and ignore rules for local sources, parsed files, SQLite, Qdrant storage, model caches, results, traces, logs and private settings. The tracked environment template has empty values. The HTML specification fixture is synthetic and the trace fixture generates mock events. |

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const navigation = [
-  { path: "/workspace", label: "Workspace" },
+  { path: "/workspace", label: "Sales Workspace" },
   { path: "/retrieval-lab", label: "Retrieval Lab" },
   { path: "/settings", label: "Settings" },
 ];
@@ -17,8 +17,8 @@ export function Navigation() {
   return (
     <header className="topbar">
       <Link href="/workspace" className="brand">
-        <span className="brand-mark" aria-hidden="true">K</span>
-        {t("Knowledge Workspace")}
+        <span className="brand-mark" aria-hidden="true">T</span>
+        {t("Technical Sales Copilot")}
       </Link>
       <nav aria-label={t("Main navigation")}>
         {navigation.map(({ path, label }) => (

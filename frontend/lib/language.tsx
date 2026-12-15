@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import chinese from "./zh.json";
 
 type Language = "en" | "zh";
@@ -31,11 +32,13 @@ const LanguageContext = createContext<{
 
 export function LanguageProvider({ initial, children }: { initial: Language; children: ReactNode }) {
   const [language, update] = useState(initial);
+  const router = useRouter();
   function setLanguage(next: Language) {
     document.cookie = `workspace-language=${next}; Path=/; Max-Age=31536000; SameSite=Lax`;
     document.documentElement.lang = next === "zh" ? "zh-CN" : "en";
-    document.title = translate(next, "Knowledge Workspace");
+    document.title = translate(next, "Technical Sales Copilot");
     update(next);
+    router.refresh();
   }
   return <LanguageContext.Provider value={{ language, setLanguage,
     t: (key, values) => translate(language, key, values), errorLabel: message => errorLabel(language, message) }}>

@@ -81,10 +81,10 @@ export function Workspace() {
     ...target, version_id: activeVersion, page: target.tab === "Original"
       ? (target.page ?? (source?.source_type === "pdf" ? 1 : null)) : null,
   } : null;
-  return <main className="workspace" aria-label={t("Workspace")}>
+  return <main className="workspace" aria-label={t("Sales Workspace")}>
     <section className="pane sources" aria-labelledby="sources-title">
-      <header className="pane-header"><h1 id="sources-title">{t("Sources")}</h1></header>
-      {sources.loading && <p className="source-empty" role="status">{t("Loading sources…")}</p>}
+      <header className="pane-header"><h1 id="sources-title">{t("Product Knowledge")}</h1></header>
+      {sources.loading && <p className="source-empty" role="status">{t("Loading product documents…")}</p>}
       {sources.error && <div className="source-empty"><ReadError message={sources.error} retry={sources.reload} /></div>}
       {sources.data && feed.error && <div className="source-empty"><ReadError message={feed.error} retry={feed.reload} /></div>}
       {sources.data && <Sources sources={sources.data} selected={target?.document_id ?? null} jobs={jobs}
@@ -92,7 +92,7 @@ export function Workspace() {
     </section>
     <Viewer target={target} source={source} revision={revision} onTarget={navigate} onSelection={setSelectedText} />
     <section className="pane copilot" aria-labelledby="copilot-title">
-      <header className="pane-header"><h2 id="copilot-title">{t("Copilot")}</h2></header>
+      <header className="pane-header"><h2 id="copilot-title">{t("Technical Copilot")}</h2></header>
       <Copilot target={context} selectedText={selectedText} onNavigate={navigate} onCitation={cite} />
     </section>
     {quotation && <CitationExcerpt citation={quotation} source={sources.data?.find(doc => doc.document_id === quotation.document_id)}

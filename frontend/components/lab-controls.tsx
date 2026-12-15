@@ -66,7 +66,7 @@ export function RecipeControls({ catalog, value, onChange }: {
               ? [...value.version_ids, item.version_id] : value.version_ids.filter(id => id !== item.version_id) })} />
           <span>{item.title || item.name} · {item.version}{item.status === "archived" && ` (${t("Archived")})`}</span>
         </label>)}
-      </> : <p className="muted">{t("Add a ready source in Workspace to build an index.")}</p>}
+      </> : <p className="muted">{t("Import a product document in Sales Workspace before building an index.")}</p>}
     </fieldset>
   </>;
 }

@@ -113,7 +113,7 @@ export function AgentActivity({ reference, thread }: { reference: ActivityRefere
   return <details className="agent-activity" onToggle={event => {
     if (event.currentTarget.open) setRequested(true);
   }}>
-    <summary>{t("Agent activity")}{reference.model && ` · ${reference.model}`}{trace && ` · ${t(trace.calls.length === 1 ? "{count} LLM call" : "{count} LLM calls", { count: trace.calls.length })}`}</summary>
+    <summary>{t("Agent Activity")}{reference.model && ` · ${reference.model}`}{trace && ` · ${t(trace.calls.length === 1 ? "{count} LLM call" : "{count} LLM calls", { count: trace.calls.length })}`}</summary>
     {resource.loading && <p role="status">{t("Loading agent trace…")}</p>}
     {resource.error && <ReadError message={resource.error} retry={resource.reload} />}
     {!reference.hasTrace && <>

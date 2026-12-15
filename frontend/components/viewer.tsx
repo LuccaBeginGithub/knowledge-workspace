@@ -158,10 +158,10 @@ export function Viewer({ target, source, revision, onTarget, onSelection }: {
   }
   return <section className="pane viewer" aria-labelledby="viewer-title">
     <header className="pane-header">
-      <h2 id="viewer-title">{t("Document viewer")}</h2>
+      <h2 id="viewer-title">{t("Document Viewer")}</h2>
       {source && <div className="viewer-title"><strong>{source.name}</strong>{label && <span className="tag">{label}</span>}</div>}
     </header>
-    {!target ? <div className="viewer-empty"><p className="empty-title">{t("No source selected")}</p><p>{t("Select a source to open it here.")}</p></div>
+    {!target ? <div className="viewer-empty"><p className="empty-title">{t("No document selected")}</p><p>{t("Select a product document to view it here.")}</p></div>
       : <>
         <nav className="viewer-tabs" aria-label={t("Document views")}>
           {tabs.map(tab => <button key={tab} type="button" aria-pressed={tab === target.tab}

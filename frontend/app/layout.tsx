@@ -10,7 +10,7 @@ async function selectedLanguage() {
 }
 
 export async function generateMetadata(): Promise<Metadata> {
-  return { title: await selectedLanguage() === "zh" ? "知识工作区" : "Knowledge Workspace" };
+  return { title: await selectedLanguage() === "zh" ? "技术销售助手" : "Technical Sales Copilot" };
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {

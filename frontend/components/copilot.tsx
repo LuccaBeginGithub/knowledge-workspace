@@ -26,6 +26,13 @@ const savedThreadKey = "workspace-conversation";
 const savedModelKey = "document-centric-model";
 const views: Target["tab"][] = ["Original", "Markdown", "Chunks", "Versions"];
 
+const suggestedQuestions = [
+  "What is the rated output of [model], and under what conditions?",
+  "How do [model A] and [model B] compare for this application?",
+  "Does [model] support [capability], and what limits apply?",
+  "What changed between [version A] and [version B] of [document]?",
+];
+
 function readCitations(value: unknown): Citation[] {
   if (!Array.isArray(value)) return [];
   return value.filter((entry): entry is Citation => entry && typeof entry.citation_id === "string" && /^[CE]\d+$/.test(entry.citation_id));
@@ -108,6 +115,7 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
   const log = useRef<HTMLDivElement>(null);
   const activeRun = useRef("");
   const composing = useRef(false);
+  const composerInput = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (!isReady) return;
@@ -236,14 +244,21 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
       </select>
       <Button size="sm" disabled={running || load.pending || !isReady} onClick={() => onThread("")}><span aria-hidden="true">＋</span> {t("New Chat")}</Button>
     </div>
-    <div ref={log} className="chat-content" role="log" aria-label={t("Copilot conversation")}>
+    <div ref={log} className="chat-content" role="log" aria-label={t("Technical Copilot conversation")}>
       {load.pending && <p role="status">{t("Loading conversation…")}</p>}
       {load.error && <ReadError message={load.error} retry={() => void openThread(load.id)} />}
       {model && list.error && <ReadError message={list.error} retry={list.reload} />}
-      {(models.loading || (model && !isReady)) && <p role="status">{t("Connecting to Copilot…")}</p>}
+      {(models.loading || (model && !isReady)) && <p role="status">{t("Connecting to Technical Copilot…")}</p>}
       {models.data?.length === 0 && <p>{t("Chat is disabled. Set a model and key in the backend’s .env file.")}</p>}
       {models.error && <ReadError message={models.error} retry={models.reload} />}
-      {ready && messages.length === 0 && <p className="muted">{t("Ask a question about your documents.")}</p>}
+      {!load.pending && !load.error && messages.length === 0 && <div className="stack">
+        <p className="muted">{t("Add product documents to check a customer’s technical question against the source. Select a question below to customize it.")}</p>
+        {suggestedQuestions.map(question => <Button key={question} type="button" size="sm" variant="outline"
+          className="justify-start text-left" disabled={!ready || running} onClick={() => {
+            setInput(t(question));
+            composerInput.current?.focus();
+          }}>{t(question)}</Button>)}
+      </div>}
       {messages.map(message => {
         if (message.role !== "user" && message.role !== "assistant") return null;
         const content = typeof message.content === "string" ? message.content
@@ -263,17 +278,17 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
         </div>;
       })}
       {running && <div>
-        <p role="status">{t("Copilot is responding…")}</p>
+        <p role="status">{t("Technical Copilot is responding…")}</p>
         {Object.keys(activity).length > 0 && <details className="agent-activity">
-          <summary>{t("Agent activity")}</summary>
+          <summary>{t("Agent Activity")}</summary>
           <ActivitySummaries items={Object.values(activity)} />
         </details>}
       </div>}
       {error && <ReadError message={error} retry={retryQuestion && !running ? () => void run(retryQuestion, true) : undefined} />}
     </div>
     <form className="composer" onSubmit={send}>
-      <label htmlFor="chat-input" className="sr-only">{t("Message Copilot")}</label>
-      <textarea id="chat-input" value={input} onChange={event => setInput(event.target.value)}
+      <label htmlFor="chat-input" className="sr-only">{t("Message Technical Copilot")}</label>
+      <textarea ref={composerInput} id="chat-input" value={input} onChange={event => setInput(event.target.value)}
         onCompositionStart={() => { composing.current = true; }}
         onCompositionEnd={() => { composing.current = false; }}
         onKeyDown={event => {
@@ -282,7 +297,7 @@ function Chat({ target, selectedText, onNavigate, onCitation, thread, restore, o
           event.preventDefault();
           if (!event.repeat) event.currentTarget.form?.requestSubmit();
         }}
-        rows={2} placeholder={t("Message Copilot")} disabled={!ready || running} />
+        rows={2} placeholder={t("Ask about a specification, model or operating limit…")} disabled={!ready || running} />
       <div className="composer-actions">
         <label className="field">{t("Model")}
           <select value={model ?? ""} disabled={!model || running} onChange={event => {

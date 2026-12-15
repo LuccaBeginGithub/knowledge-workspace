@@ -1,36 +1,53 @@
-# Knowledge Workspace
+# Knowledge Workspace — AI Sales Copilot for Industrial Products
 
 [English](./README.en.md) · [项目首页](./README.md) · [开发验证记录](./docs/STATUS.md)
 
 ## 项目概览
 
-Knowledge Workspace 是面向技术文档的单用户检索增强生成（RAG）应用。来源、阅读器和对话并排展示，方便读者回到支撑回答的文档版本核对原文。下图是 Matrice 400 的装箱清单。Copilot 可以引用文字中的发货说明。物品名称和数量只能从插图辨认时，读者可以直接查看旁边的 PDF 原页。
+客户问「这款设备最远能传多远」，答案取决于型号、地区标准和测试条件。销售人员往往需要翻阅手册、规格页和历史资料，或请研发反复确认相同的问题。技术销售助手通过 Agentic RAG 检索团队的产品文档，目标是缩短查资料的时间、减少重复咨询，辅助售前选型和参数对比。销售人员在答复客户前可以沿引用核对版本、数值与适用条件，降低误用旧资料或其他型号规格的风险。
 
-![Matrice 400 资料库，装箱清单的 PDF 原页与询问箱内物品的对话并排展示](./docs/images/workspace.png)
+这是独立开发的单用户原型，验证限于本地开发测试，尚未在真实企业销售环境中部署。截图和实验数据来自使用 DJI 官方公开工业产品资料构建的本地测试库。测试覆盖 Matrice 系列与 Dock 2 规格、Matrice 400 快速入门指南和 FAQ，以及 Matrice 4 系列固件发布说明和已知问题文档。资料涉及中英文术语、相近型号、固件版本号、跨页表格、PDF 插图和持续更新的版本。仓库保留测试资料网址和实验脚本。本地知识库未随仓库分发，新安装需自行导入资料。[解析验证](./docs/STATUS.md#phase-0-step-2-resumed-2026-12-08) · [版本验证](./docs/STATUS.md#phase-3-version-retrieval-revision-implementation-2026-12-10)
+
+![售前工作台中的 Matrice 400 规格文档与最大图传距离的已有技术咨询](./docs/images/workspace.png)
 
 ## 核心功能
 
-- **带版本的来源管理。** 支持 PDF、DOCX、PPTX、XLSX、Markdown、TXT，以及静态网页或 PDF 链接。可以查看导入进度、识别重复内容，并在更新时保留历史版本。
-- **文档阅读与问答。** 同一份资料可以查看 PDF 原页、Markdown 目录和索引分块。打开引用即可看到完整段落、章节路径和版本。工作区支持恢复会话、逐轮选择模型、查看工具调用记录，以及切换中英文界面。
-- **检索实验室。** 可预览分块，为选定版本构建实验索引，并按排名、耗时和上下文 token 数比较关键词、语义与混合检索。每个实验在同一 Qdrant 服务里使用独立集合，复用原件、Markdown 和 SQLite 数据库。主页继续使用活动生产索引。
+- **产品知识库**支持 PDF、DOCX、PPTX、XLSX、Markdown、TXT，以及静态网页或 PDF 链接。可以查看导入进度、识别重复内容，并在更新时保留历史版本。
+- **技术咨询助手与文档查看器**将客户问题与原件、Markdown、分块并排展示。可以核查参数和使用限制、比较型号，或从版本列表打开不同修订版核对变化。「智能体活动」展示本轮使用的工具和证据。界面支持中文和英文。
+- **检索实验室**可预览分块，在选定文档版本上按排名、延迟和上下文 token 数比较语义、关键词与混合检索。
 
-下图的引用把数值与测试条件保存在同一段落。`matrice-400/specs · v1` 给出的图传距离是在无干扰、无遮挡条件下测得的，FCC 为 40 公里，CE/SRRC/MIC 为 20 公里。
+例如，`matrice-400/specs · v1` 的引用同时给出了无干扰、无遮挡这一适用条件。FCC 标准下为 40 公里，CE/SRRC/MIC 标准下为 20 公里。
 
-<img src="./docs/images/citation.png" width="540" alt="Matrice 400 规格引用卡，显示文档版本、图传章节、测试条件及不同标准下的距离">
+<img src="./docs/images/citation.png" width="540" alt="Matrice 400 规格引用卡，保留文档版本、图传章节、各标准下的距离和测试条件">
 
 ## 架构与设计决策
 
-Next.js 和 React 通过 REST 调用 FastAPI，CopilotKit 通过 AG-UI 接收智能体事件流。后台任务保存原件并生成作为原文依据的 Markdown。PDF 和 Office 文件由 Docling 解析，扫描 PDF 可用 RapidOCR 识别文字。SQLite 记录文档、版本、任务、会话和运行轨迹，Qdrant 存储可重建的分块索引。LlamaIndex FunctionAgent 通过 OpenRouter 调用生成模型。[技术栈](./TECH_STACK.md)
+导入任务用 Docling 解析 PDF 和 Office 文档，用 RapidOCR 识别扫描 PDF，生成作为原文依据的 Markdown。索引可由这些文件重建。查询时，前端通过 REST 获取文档视图，通过 CopilotKit 和 AG-UI 接收智能体的回答流。[技术栈](./TECH_STACK.md)
 
-1. **以文档为中心的检索。** 早期方案依赖产品注册表（Product Registry），回答前常要先查产品、再查文档。一次导入因产品 ID 尚未注册而失败，注册后才成功。现在每轮开始时直接给模型活动文档的标题清单，五个工具接受可读标题、章节路径或证据标签。索引分块自带文档标题、章节路径和正文，首次检索就能辨认来源。对照实验中，询问资料库有哪些文件时，模型无需调用工具就列出了全部三份文档。
-2. **混合检索。** Qwen3 稠密向量按语义查找不同措辞或语言表达的内容。最初的 BM25 测试漏掉了「充电」，查询 `V13.01.00.10` 时还命中了相近固件版本。现在，稀疏编码器对文档和查询使用相同规则，将连续汉字切成重叠的双字组合（bigram），并将该固件标识归一化为 `V13_01_00_10`。混合模式用 Qdrant 的倒数排名融合（RRF）合并稠密与稀疏两路结果。实验室也可以单独运行其中一路。[查询实现](./backend/retrieval/search.py)
-3. **智能体按需检索。** 查一个规格值通常只需搜索分块。要列全一组参数，智能体可以从命中结果或 `outline` 取得章节路径，再用 `read_section` 按原文顺序读取。命中段落在中途截断时，`expand` 按证据标签取同一版本的相邻分块。用户明确要求通读文档时，可用 `read_document` 分页读取。[文档工具](./backend/agent/tools.py)
-4. **检索预算控制。** 早期运行已有证据，却可能在作答前耗尽预算。现在，执行满 10 次工具调用、已接纳证据达到 16,000 tokens，或下一条结果将超出该上限时，都会停止检索。开始检索后，120 秒总时限中的最后 24 秒留给作答。触限时，模型用已接纳的证据进行一次禁用工具的生成。无法给出可验证回答时，应用会说明证据不足。[运行流程](./backend/agent/workflow.py)
-5. **版本感知检索。** 每轮开始时，快照固定物理索引集合、可用文档版本和各文档的活动版本。主页按快照中的活动版本检索。后端从该版本的 Markdown 还原带来源定位的段落，再用本轮证据逐字校验引文。通过校验的引用会保留版本和可用的原文位置。将实验参数应用到生产时，系统在独立集合中为所有就绪及归档版本重建索引，验证通过后才切换生产别名。发布失败时可恢复原指向。[运行快照](./backend/retrieval/scope.py) · [引用校验](./backend/agent/citations.py) · [索引发布](./backend/ingestion/pipeline.py)
+```mermaid
+flowchart LR
+    UI["售前工作台 / Next.js"] --> API["FastAPI"]
+    API --> W["后台导入与解析"]
+    W --> F["文件存储：原件与 Markdown"]
+    W -->|分块与向量| Q[(Qdrant)]
+    API -->|版本、任务与会话| S[(SQLite)]
+    W --> S
+    API -->|问答与运行快照| A["LlamaIndex FunctionAgent"]
+    A -->|搜索 / 相邻分块| Q
+    A -->|目录 / 正文| F
+    A -->|模型调用| M[OpenRouter]
+```
+
+1. **以文档为中心的检索。** 早期一次导入因产品 ID 未注册而失败。移除强制产品注册表（Product Registry）后，销售人员可以直接添加手册。每轮开始时，智能体获得活动文档标题清单。工具接受标题、章节路径或证据标签，分块自带文档标题、章节路径与正文，从首次命中即可辨认型号出处，省去先查产品的步骤。
+2. **混合检索。** Qwen3 稠密向量用来匹配客户问法和手册术语。对于精确术语，BM25 在文档与查询两端生成重叠的中文双字组合（bigram），并将 `V13.01.00.10` 这类固件标识归一化为 `V13_01_00_10`。Qdrant 用倒数排名融合（RRF）合并稠密与稀疏两路结果。[查询实现](./backend/retrieval/search.py)
+3. **智能体按需检索。** 查单项规格可用 `search`。适用条件延续到下一分块时，`expand` 可取同版本相邻段落。客户要求列全一组参数时，`outline` 和 `read_section` 按章节和原始行序读取。明确要求通读整本手册时，可用 `read_document` 分页读取。[文档工具](./backend/agent/tools.py)
+4. **检索预算控制。** 早期运行已找到证据，却可能在作答前耗尽预算。现在执行满 10 次工具调用、已接纳证据达到 16,000 tokens，或下一条将超出上限时，即停止检索。开始检索后，120 秒总时限的最后 24 秒留给作答。触限后用已取得的证据做一次禁用工具的最终调用，给出回答或说明哪些信息仍无法核实。[运行流程](./backend/agent/workflow.py)
+5. **版本感知检索。** 技术规格会随修订变化。每轮用快照固定物理集合、可用版本和活动版本指针。工作台按快照中的活动版本检索，历史版本可在文档查看器打开。后端从所引版本的 Markdown 还原带定位的段落，用本轮实际取得的证据逐字校验引文。[运行快照](./backend/retrieval/scope.py) · [引用校验](./backend/agent/citations.py)
+6. **隔离的索引实验。** 适合规格页的分块大小可能会截断手册表格。实验室为选定版本建立独立的 Qdrant 集合，复用原件、Markdown 和 SQLite。将实验参数应用到生产时，系统在新集合中重建所有就绪及归档版本，验证通过才切换生产别名，发布失败可恢复原指向。[索引发布](./backend/ingestion/pipeline.py)
 
 ## 评估与优化
 
-2026 年 12 月 11 日的对照实验使用三份 DJI 官方网页，两组索引的源文件字节和 Markdown 正文逐一相同。Fixed Top-5 复用 Document-centric 索引，每题执行一次固定混合检索，再调用一次禁用工具的模型。两种 Agent 都使用 `deepseek/deepseek-v4.1-flash-1017` 和相同预算。Q1–Q9 每题新开会话，Q10 只比较两种 Agent 在同一会话中的两轮追问。[实验语料](./eval/corpus.toml) · [测量记录与逐题结果](./docs/STATUS.md#phase-4d-step-7-measured-comparison-2026-12-11)
+本地对照实验使用三份 DJI 官方网页，两组索引的源文件字节和 Markdown 正文逐一相同。Fixed Top-5 复用 Document-centric 索引，每题执行一次固定混合检索，再调用一次禁用工具的模型。两种 Agent 都使用 `deepseek/deepseek-v4.1-flash-1017` 和相同预算。Q1–Q9 每题新开会话，Q10 只比较两种 Agent 在同一会话中的两轮追问。[实验语料](./eval/corpus.toml) · [测量记录与逐题结果](./docs/STATUS.md#phase-4d-step-7-measured-comparison-2026-12-11)
 
 | 题组 | 方法 | 交付回答轮数 | 工具调用 | 模型调用 | 输入 / 输出 tokens | 已知成本（美元） | 总耗时 / 中位耗时（秒） |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -47,7 +64,8 @@ Next.js 和 React 通过 REST 调用 FastAPI，CopilotKit 通过 AG-UI 接收智
 | 工程验证 | 实测结果 |
 | --- | --- |
 | 含大量图片的 PDF | 八页快速入门指南含 53 张 Base64 编码图片，最初生成 **1,891 个分块**。在分词前剔除图片编码，保留文字、图注和来源位置后，降至 **48 个分块**。全部 48 条引用均通过原 Markdown 校验，其中 10 个表格分块分别记录表头和数据行的位置。重建前后 PDF 与原 Markdown 的哈希均一致。[图片索引审计](./docs/STATUS.md#document-centric-image-indexing-2026-12-12) |
-| 稀疏检索与索引恢复 | 重新打开含六个版本的旧 BM25 测试库时，系统触发隔离重建。「充电」恢复命中，精确固件版本查询只返回目标文件。六份原件和六份 Markdown 的哈希全部一致。另一次人为注入的发布失败验证了别名回滚和重试。[重建记录](./docs/STATUS.md#phase-2-final-acceptance-matrix) · [发布验证](./docs/STATUS.md#phase-5-step-3-2026-12-10) |
+| 稀疏检索与索引恢复 | 重新打开含六个版本的旧 BM25 测试库时，系统触发隔离重建。「充电」恢复命中，精确固件版本查询只返回目标文件。六份原件和六份 Markdown 的哈希全部一致。[重建记录](./docs/STATUS.md#phase-2-final-acceptance-matrix) |
+| 版本隔离与索引发布 | 人为注入 v3 导入故障后，v2 仍是活动版本且可查询。引用测试覆盖了从错误版本查找分块的情况。单独的发布失败测试验证了别名回滚和重试。[版本验证](./docs/STATUS.md#phase-2-final-acceptance-matrix) · [引用验证](./docs/STATUS.md#document-centric-workspace-interface-and-citation-storage-2026-12-12) · [发布验证](./docs/STATUS.md#phase-5-step-3-2026-12-10) |
 | 触及工具上限后作答 | 在之后的一次实机回放中，GLM 用满十次工具调用，随后利用预留的最终调用，在 40.6 秒内返回了带四条已验证引用的回答，并指出哪些装箱信息需要查看插图。这次回放单独记录，不计入上方对照数据。[回放记录](./docs/STATUS.md#phase-5d-live-replay-and-illustration-handling-2026-12-12) |
 
 <details>
@@ -80,4 +98,4 @@ uv run --locked uvicorn backend.main:app --reload
 pnpm --dir frontend dev
 ```
 
-打开[工作区](http://127.0.0.1:3000/workspace)并导入一份文档。首次索引会下载约 1.2 GB 的嵌入模型。已有 Matrice 400 资料库的启动和恢复步骤见[本机运行指南](./docs/local-workspace.md)。
+打开[售前工作台](http://127.0.0.1:3000/workspace)，自行添加工业产品手册或规格页网址。首次索引会下载约 1.2 GB 的嵌入模型。本地测试实例的启动与恢复见[本机运行指南](./docs/local-workspace.md)。

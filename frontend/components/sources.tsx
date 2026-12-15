@@ -94,9 +94,9 @@ export function Sources({ sources, selected, jobs, reloadJobs, onOpen }: Props) 
 
   return <div className="pane-scroll source-body">
     <details className="current-sources" open>
-      <summary>{t("Current Sources")} ({sources.length})</summary>
+      <summary>{t("Current Documents")} ({sources.length})</summary>
       <div className="source-list stack">
-        {!sources.length && <p className="muted">{t("No sources yet.")}</p>}
+        {!sources.length && <p className="muted">{t("No product documents yet.")}</p>}
         {sources.map(source => <article key={source.document_id} className="source-row" data-selected={source.document_id === selected}>
           <div className="inline-between">
             <button className="source-name" type="button" onClick={() => onOpen(source.document_id)}
@@ -117,7 +117,7 @@ export function Sources({ sources, selected, jobs, reloadJobs, onOpen }: Props) 
       </div>
     </details>
     <section className="stack upload-sources">
-      <h3>{t("Upload Sources")}</h3>
+      <h3>{t("Add Product Documents")}</h3>
       <div className="switcher" aria-label={t("Source format")}>
         <button type="button" aria-pressed={mode === "file"} onClick={() => setUploadMode("file")}>{t("Upload")}</button>
         <button type="button" aria-pressed={mode === "url"} onClick={() => setUploadMode("url")}>{t("URL")}</button>
@@ -137,13 +137,13 @@ export function Sources({ sources, selected, jobs, reloadJobs, onOpen }: Props) 
         <label className="field version-field">{t("Version")}<input value={version} onChange={event => setVersion(event.target.value)}
           required pattern="v[1-9][0-9]*" placeholder="v2" /></label>
         <Button type="submit" disabled={busy || !version || !(mode === "file" ? file : url.trim())}>
-          {t(target ? "Confirm new version" : mode === "file" ? "Upload source" : "Add URL")}
+          {t(target ? "Confirm new version" : mode === "file" ? "Upload document" : "Add URL")}
         </Button>
       </form>
       {error && <ReadError message={error} />}
     </section>
-    <section aria-label={t("Upload Progress")} className="stack jobs">
-      <h3>{t("Upload Progress")}</h3>
+    <section aria-label={t("Import Progress")} className="stack jobs">
+      <h3>{t("Import Progress")}</h3>
       {!jobs.length && <p className="muted">{t("No uploads yet.")}</p>}
       {jobs.map(job => {
         const existing = sources.find(source => source.document_id === job.result?.document_id);
