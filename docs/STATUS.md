@@ -1020,3 +1020,17 @@ The Sales Workspace presents industrial presales questions alongside product doc
 | Playwright, production frontend and local test library | Opened the saved Matrice 400 range conversation and its source in Document Viewer. The citation opened at `matrice-400/specs · v1` with the transmission heading and both regulatory ranges. Semantic, keyword and hybrid search each returned three chunks for the same version-scoped query. The three README screenshots came from this session. |
 | Playwright, language and fresh-install states | Checked both languages, suggestion editing, navigation, reload and a 390-pixel viewport. A separate empty-library fixture with chat unconfigured displayed generic suggestions and a disabled composer. Changing language refreshes the route cache so prefetched pages use the selected browser title. |
 | Repository data | Checked tracked files and ignore rules for local sources, parsed files, SQLite, Qdrant storage, model caches, results, traces, logs and private settings. The tracked environment template has empty values. The HTML specification fixture is synthetic and the trace fixture generates mock events. |
+
+## Document-centric GLM retest, 2026-12-16
+
+The Document-centric Agent at `4ab8fb5` ran the [original ten questions](../eval/compare.py) once with `z-ai/glm-5.3-flash`. The three v1 source files and Markdown bodies matched the original benchmark hashes. The run used a temporary SQLite copy, scoped retrieval to the same 86 indexed chunks, and warmed hybrid search before timing. Q1–Q9 each used a fresh conversation. Q10 used one new conversation for both turns. All 19 model calls had matching requested and returned model IDs, token counts and OpenRouter charge records.
+
+| Cases | Answers delivered | Model calls | Tool calls | Input / output tokens | Verified citations | Cost (USD) | Total / median latency (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Q1–Q9 | 9/9 | 15 | 7 | 25,206 / 3,447 | 10 | 0.00404591 | 52.12 / 5.48 |
+| Q10, two turns | 2/2 | 4 | 2 | 7,061 / 361 | 4 | 0.00041061 | 10.22 / 5.11 |
+| All turns | 11/11 | 19 | 9 | 32,267 / 3,808 | 14 | 0.00445652 | 62.33 / 5.48 |
+
+The project author reviewed all 11 delivered answers and judged them correct. All 14 cited quotations matched the corresponding source Markdown verbatim. Q5 covered all eight transmission parameter groups, Q6 answered in English, and Q9 listed the three document titles in 3.334 seconds with one model call and zero tools. Q10 retrieved the 59-minute flight time and test conditions for each model in its respective turn.
+
+Every measured turn finished within budget. The [separate packing-list replay](#phase-5d-live-replay-and-illustration-handling-2026-12-12) exercised tool-free finalization at the ten-call limit. All 15 Agent regression tests passed during the retest. Comparing this single pass with the [original DeepSeek benchmark](#phase-4d-step-7-measured-comparison-2026-12-11) includes both model and implementation changes.
